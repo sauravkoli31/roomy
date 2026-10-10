@@ -493,6 +493,7 @@ impl App {
         let path = self.full_path(&target);
         let parent = if target.is_empty() { None } else { self.node(&target[..target.len() - 1]) };
         let mut select = None;
+        let repo = self.loc.as_ref().and_then(|s| Some((*s.kinds.get(&target)?, s.results.get(&target)?)));
 
         ui.spacing_mut().item_spacing.y = 4.0;
         theme::section_label(ui, if is_current { "Current folder" } else { "Selected" });
@@ -538,12 +539,19 @@ impl App {
             ui.painter().with_clip_rect(cell.shrink(4.0)).text(cell.min + vec2(10.0, 27.0), Align2::LEFT_TOP, value, font, theme::TEXT);
         }
 
+        if let Some((_, result)) = repo {
+            ui.add_space(18.0);
+            theme::section_label(ui, "Code");
+            ui.add_space(4.0);
+            code_section(ui, result);
+        }
+
         if n.is_dir && !n.children.is_empty() {
             ui.add_space(18.0);
             theme::section_label(ui, "Largest inside");
             ui.add_space(4.0);
             let max = n.children[0].size.max(1);
-            for (i, child) in n.children.iter().take(6).enumerate() {
+            for (i, child) in n.children.iter().take(if repo.is_some() { 4 } else { 6 }).enumerate() {
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
                 if resp.hovered() {
                     ui.painter().rect_filled(r.expand2(vec2(6.0, 0.0)), 5, theme::CONTROL);
@@ -786,6 +794,60 @@ impl eframe::App for App {
             }
         });
         self.apply(action);
+    }
+}
+
+// ── Details panel: lines of code ──────────────────────────────────────────
+
+fn code_section(ui: &mut Ui, result: &loc::LocResult) {
+    match result {
+        loc::LocResult::Pending => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(12.0).color(theme::TEXT_3));
+                ui.label(RichText::new("Counting lines of code…").color(theme::TEXT_3));
+            });
+        }
+        loc::LocResult::Failed(reason) => {
+            ui.add(egui::Label::new(RichText::new(format!("Couldn't count: {reason}")).color(theme::WARN)).wrap());
+        }
+        loc::LocResult::Counted(s) => {
+            ui.label(RichText::new(format!("{} lines", format_count(s.total.code))).font(theme::semibold(20.0)).color(theme::TEXT));
+            let detail = format!(
+                "{} source files · {} comments · {} blank",
+                format_count(s.total.files),
+                format_count(s.total.comments),
+                format_count(s.total.blanks)
+            );
+            ui.add(egui::Label::new(RichText::new(detail).size(11.5).color(theme::TEXT_3)).wrap());
+            if s.languages.is_empty() {
+                return;
+            }
+            ui.add_space(6.0);
+
+            // Stacked bar: top 5 languages; the remainder shows as the track colour ("Other").
+            let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
+            ui.painter().rect_filled(bar, 4, theme::RAISED);
+            let total = s.total.code.max(1) as f32;
+            let mut x = bar.min.x;
+            for (name, c) in s.languages.iter().take(5) {
+                let w = bar.width() * c.code as f32 / total;
+                ui.painter().rect_filled(Rect::from_min_size(pos2(x, bar.min.y), vec2(w, bar.height())), 0, loc::language_color(name));
+                x += w;
+            }
+            ui.add_space(6.0);
+
+            for (name, c) in s.languages.iter().take(6) {
+                ui.horizontal(|ui| {
+                    let (sw, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                    ui.painter().rect_filled(sw, 2, loc::language_color(name));
+                    ui.label(RichText::new(name).color(theme::TEXT));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(format!("{:.0}%", c.code as f32 / total * 100.0)).font(theme::mono(11.0)).color(theme::TEXT_3));
+                        ui.label(RichText::new(format_count(c.code)).font(theme::mono(12.0)).color(theme::TEXT_2));
+                    });
+                });
+            }
+        }
     }
 }
 
