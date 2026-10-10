@@ -14,7 +14,7 @@ use crate::theme::{self, Icon};
 use crate::util::{format_count, format_date_long, format_rate, format_size, kind_label};
 use crate::views::stats::{self, Stats};
 use crate::views::treemap::ColorMode;
-use crate::views::{list, sunburst, treemap, Interaction, LocView, Zoom};
+use crate::views::{list, repos, sunburst, treemap, Interaction, LocView, Zoom};
 
 const MAX_RECENT: usize = 6;
 
@@ -28,11 +28,12 @@ enum View {
     Outline,
     Types,
     Largest,
+    Repos,
 }
 
 impl View {
-    const ALL: [View; 5] = [View::Sunburst, View::Treemap, View::Outline, View::Types, View::Largest];
-    const LABELS: [&'static str; 5] = ["Sunburst", "Treemap", "Outline", "Types", "Largest"];
+    const ALL: [View; 6] = [View::Sunburst, View::Treemap, View::Outline, View::Types, View::Largest, View::Repos];
+    const LABELS: [&'static str; 6] = ["Sunburst", "Treemap", "Outline", "Types", "Largest", "Repos"];
 }
 
 struct Volume {
@@ -100,6 +101,7 @@ pub struct App {
     /// Animation for the most recent change of folder.
     anim: Option<Transition>,
     loc: Option<LocState>,
+    repo_sort: repos::Sort,
 }
 
 impl App {
@@ -127,6 +129,7 @@ impl App {
             error: None,
             anim: None,
             loc: None,
+            repo_sort: repos::Sort::default(),
         };
         if let Some(path) = initial {
             app.start_scan(path, &cc.egui_ctx);
@@ -710,6 +713,8 @@ impl App {
             }
             return action;
         }
+        let mut repo_action = None;
+        let mut repo_sort = None;
         match self.view {
             View::Sunburst => sunburst::show(ui, node, zoom, loc_view, &mut action),
             View::Treemap => {
@@ -736,6 +741,41 @@ impl App {
                     stats::show_path_list(ui, node, &title, &s.top_files, selected_rel, &mut action);
                 }
             }
+            View::Repos => {
+                let root = self.root.as_ref().expect("content() runs only with a scan");
+                let mut rows: Vec<repos::Row> = self
+                    .loc
+                    .iter()
+                    .flat_map(|s| s.repos.iter().map(move |r| (r, s.results.get(&r.path))))
+                    .map(|(r, result)| repos::Row {
+                        path: r.path.clone(),
+                        name: if r.path.is_empty() {
+                            display_name(root, &self.root_path, true)
+                        } else {
+                            (1..=r.path.len()).filter_map(|k| root.get(&r.path[..k])).map(|n| n.name.as_str()).collect::<Vec<_>>().join("/")
+                        },
+                        kind: r.kind,
+                        size: r.size,
+                        result,
+                    })
+                    .collect();
+                let mut sort = self.repo_sort;
+                repos::sort_rows(&mut rows, sort);
+                repo_action = repos::show(ui, &rows, &mut sort, self.selected.as_deref());
+                repo_sort = Some(sort);
+            }
+        }
+        if let Some(sort) = repo_sort {
+            self.repo_sort = sort;
+        }
+        match repo_action {
+            Some(repos::Action::Select(p)) => self.selected = Some(p),
+            Some(repos::Action::Open(p)) => {
+                self.selected = Some(p.clone());
+                self.navigate(p);
+                self.view = View::Sunburst;
+            }
+            None => {}
         }
         action
     }

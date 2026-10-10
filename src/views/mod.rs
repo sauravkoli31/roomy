@@ -5,6 +5,7 @@ use eframe::egui::{vec2, Painter, Pos2, Rect, Stroke, StrokeKind};
 use crate::loc::{LocResult, RepoKind};
 
 pub mod list;
+pub mod repos;
 pub mod stats;
 pub mod sunburst;
 pub mod treemap;
