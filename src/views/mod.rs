@@ -1,3 +1,7 @@
+use std::collections::HashMap;
+
+use crate::loc::{LocResult, RepoKind};
+
 pub mod list;
 pub mod stats;
 pub mod sunburst;
@@ -19,4 +23,33 @@ pub struct Zoom<'a> {
     pub rel: &'a [usize],
     /// 0 = the displayed node as usual, 1 = `rel` fills the view.
     pub amount: f32,
+}
+
+/// Read-only access to repo line counts for a view whose paths are relative to `base`.
+#[derive(Clone, Copy)]
+pub struct LocView<'a> {
+    pub results: &'a HashMap<Vec<usize>, LocResult>,
+    pub kinds: &'a HashMap<Vec<usize>, RepoKind>,
+    pub base: &'a [usize],
+}
+
+impl<'a> LocView<'a> {
+    pub fn get(&self, rel: &[usize]) -> Option<(RepoKind, &'a LocResult)> {
+        let key = [self.base, rel].concat();
+        Some((*self.kinds.get(&key)?, self.results.get(&key)?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loc_view_resolves_relative_paths() {
+        let results = HashMap::from([(vec![2, 1], LocResult::Pending)]);
+        let kinds = HashMap::from([(vec![2, 1], RepoKind::Linked)]);
+        let view = LocView { results: &results, kinds: &kinds, base: &[2] };
+        assert_eq!(view.get(&[1]), Some((RepoKind::Linked, &LocResult::Pending)));
+        assert_eq!(view.get(&[0]), None);
+    }
 }

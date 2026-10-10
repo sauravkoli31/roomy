@@ -1,19 +1,20 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Key, Layout, Margin, Modifiers, Rect, RichText, Sense, Stroke, Ui};
 
 use crate::anim::{Kind, Transition};
+use crate::loc;
 use crate::model::Node;
 use crate::scan::{self, Progress, ScanResult};
 use crate::theme::{self, Icon};
 use crate::util::{format_count, format_date_long, format_rate, format_size, kind_label};
 use crate::views::stats::{self, Stats};
 use crate::views::treemap::ColorMode;
-use crate::views::{list, sunburst, treemap, Interaction, Zoom};
+use crate::views::{list, sunburst, treemap, Interaction, LocView, Zoom};
 
 const MAX_RECENT: usize = 6;
 
@@ -54,6 +55,25 @@ struct Summary {
     cancelled: bool,
 }
 
+/// Background line counting for the repos in the current scan.
+struct LocState {
+    repos: Vec<loc::Repo>,
+    kinds: HashMap<Vec<usize>, loc::RepoKind>,
+    results: HashMap<Vec<usize>, loc::LocResult>,
+    rx: Option<mpsc::Receiver<loc::LocMsg>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl LocState {
+    fn done(&self) -> usize {
+        self.results.values().filter(|r| !matches!(r, loc::LocResult::Pending)).count()
+    }
+
+    fn total_code(&self) -> u64 {
+        self.results.values().map(|r| if let loc::LocResult::Counted(s) = r { s.total.code } else { 0 }).sum()
+    }
+}
+
 pub struct App {
     volumes: Vec<Volume>,
     places: Vec<(Icon, &'static str, PathBuf)>,
@@ -79,6 +99,7 @@ pub struct App {
     error: Option<String>,
     /// Animation for the most recent change of folder.
     anim: Option<Transition>,
+    loc: Option<LocState>,
 }
 
 impl App {
@@ -105,6 +126,7 @@ impl App {
             scan: None,
             error: None,
             anim: None,
+            loc: None,
         };
         if let Some(path) = initial {
             app.start_scan(path, &cc.egui_ctx);
@@ -113,6 +135,9 @@ impl App {
     }
 
     fn start_scan(&mut self, path: PathBuf, ctx: &egui::Context) {
+        if let Some(old) = self.loc.take() {
+            old.cancel.store(true, Ordering::Relaxed);
+        }
         if let Some(old) = &self.scan {
             old.progress.cancel.store(true, Ordering::Relaxed);
         }
@@ -149,6 +174,7 @@ impl App {
                 self.search_results = None;
                 self.anim = None;
                 self.scan = None;
+                self.start_loc(ctx);
             }
             Ok(ScanResult::Failed(msg)) => {
                 self.error = Some(msg);
@@ -157,6 +183,46 @@ impl App {
             Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
             Err(mpsc::TryRecvError::Disconnected) => self.scan = None,
         }
+    }
+
+    fn start_loc(&mut self, ctx: &egui::Context) {
+        let Some(root) = &self.root else { return };
+        let repos = loc::find_repos(root);
+        let jobs = loc::jobs_for(&self.root_path, root, &repos);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let rx = loc::spawn(jobs, cancel.clone(), ctx.clone());
+        self.loc = Some(LocState {
+            kinds: repos.iter().map(|r| (r.path.clone(), r.kind)).collect(),
+            results: repos.iter().map(|r| (r.path.clone(), loc::LocResult::Pending)).collect(),
+            repos,
+            rx: Some(rx),
+            cancel,
+        });
+    }
+
+    fn poll_loc(&mut self) {
+        let Some(state) = &mut self.loc else { return };
+        let Some(rx) = &state.rx else { return };
+        let mut finished = false;
+        for msg in rx.try_iter() {
+            match msg {
+                loc::LocMsg::Counted { path, result } => {
+                    let value = match result {
+                        Ok(s) => loc::LocResult::Counted(s),
+                        Err(e) => loc::LocResult::Failed(e),
+                    };
+                    state.results.insert(path, value);
+                }
+                loc::LocMsg::Finished => finished = true,
+            }
+        }
+        if finished {
+            state.rx = None;
+        }
+    }
+
+    fn loc_view<'a>(&'a self, base: &'a [usize]) -> Option<LocView<'a>> {
+        self.loc.as_ref().map(|s| LocView { results: &s.results, kinds: &s.kinds, base })
     }
 
     // ── Navigation ────────────────────────────────────────────────────────
@@ -542,6 +608,15 @@ impl App {
             ui.label(dim(format!("{} in {secs:.1} s", if s.cancelled { "Partial scan" } else { "Scanned" })));
             ui.label(dim(format_rate(root.files, root.size, secs)).color(theme::TEXT_2))
                 .on_hover_text("Average scan speed: files per second and bytes on disk per second");
+            if let Some(state) = &self.loc {
+                let finished = state.rx.is_none();
+                if let Some(text) = loc::footer_text(state.done(), state.repos.len(), state.total_code(), finished) {
+                    if !finished {
+                        ui.add(egui::Spinner::new().size(10.0).color(theme::TEXT_3));
+                    }
+                    ui.label(dim(text));
+                }
+            }
             if s.errors > 0 {
                 ui.label(dim(format!("{} items unreadable — grant Full Disk Access", format_count(s.errors))).color(theme::WARN))
                     .on_hover_text("System Settings › Privacy & Security › Full Disk Access");
@@ -664,6 +739,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_scan(ctx);
+        self.poll_loc();
 
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {
