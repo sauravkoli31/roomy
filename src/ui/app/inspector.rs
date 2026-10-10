@@ -6,6 +6,7 @@ use crate::backend::platform::{reveal, reveal_label};
 use crate::ui::colors::language_color;
 use crate::ui::format::{format_count, format_date_long, format_size, kind_label, lines_of_code};
 use crate::ui::theme;
+use crate::ui::views::LocView;
 
 impl App {
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
@@ -16,7 +17,7 @@ impl App {
         let parent = if target.is_empty() { None } else { self.node(&target[..target.len() - 1]) };
         let mut select = None;
         let repo = self.loc.as_ref().and_then(|s| Some((*s.kinds.get(&target)?, s.results.get(&target)?)));
-        let lines = self.loc.as_ref().and_then(|s| s.lines.get(&target).copied());
+        let lines = self.loc.as_ref().and_then(|s| LocView { results: &s.results, kinds: &s.kinds, lines: &s.lines, base: &[] }.lines(&target));
 
         ui.spacing_mut().item_spacing.y = 4.0;
         theme::section_label(ui, if is_current { "Current folder" } else { "Selected" });

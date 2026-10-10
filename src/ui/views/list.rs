@@ -9,7 +9,7 @@ use crate::backend::filetype::Category;
 use crate::backend::loc::LocResult;
 use crate::backend::model::Node;
 use crate::ui::colors::CategoryColor;
-use crate::ui::format::{format_count, format_date, format_size};
+use crate::ui::format::{cell_text, format_count, format_date, format_size};
 
 const ROW_H: f32 = 22.0;
 const INDENT: f32 = 16.0;
@@ -113,7 +113,7 @@ pub fn show(
                     }
                 }
                 let code = match repo {
-                    Some((_, result)) => Some((crate::ui::format::cell_text(Some(result)), matches!(result, LocResult::Counted(_)))),
+                    Some((_, result)) => Some((cell_text(Some(result)), matches!(result, LocResult::Counted(_)))),
                     None => loc.and_then(|l| l.lines(&row.path)).map(|n| (format_count(n), true)),
                 };
                 draw_columns(&painter, rect, fixed, code, n.size, parent.size, Some(n.files), Some(n.modified), text);

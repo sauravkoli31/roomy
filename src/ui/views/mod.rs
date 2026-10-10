@@ -45,8 +45,17 @@ impl<'a> LocView<'a> {
         Some((*self.kinds.get(&key)?, self.results.get(&key)?))
     }
 
+    /// The item's code lines, hidden while a repo they depend on is still counting: the innermost repo
+    /// enclosing the item, or any repo at or beneath it. A failed repo counts as done: its folders show
+    /// whatever the other repos added.
     pub fn lines(&self, rel: &[usize]) -> Option<u64> {
-        self.lines.get(&[self.base, rel].concat()).copied()
+        let key = [self.base, rel].concat();
+        let pending = |r: &LocResult| matches!(r, LocResult::Pending);
+        let innermost = (0..=key.len()).rev().find_map(|k| self.results.get(&key[..k]))?;
+        if pending(innermost) || self.results.iter().any(|(p, r)| pending(r) && p.starts_with(&key)) {
+            return None;
+        }
+        self.lines.get(&key).copied()
     }
 
     /// Hover card line: the repo's summary for a repo root, else the item's lines of code.
@@ -80,7 +89,7 @@ mod tests {
 
     #[test]
     fn loc_view_resolves_relative_paths() {
-        let results = HashMap::from([(vec![2, 1], LocResult::Pending)]);
+        let results = HashMap::from([(vec![2], LocResult::Failed("x".into())), (vec![2, 1], LocResult::Pending)]);
         let kinds = HashMap::from([(vec![2, 1], RepoKind::Linked)]);
         let lines = HashMap::from([(vec![2, 0, 3], 42)]);
         let view = LocView { results: &results, kinds: &kinds, lines: &lines, base: &[2] };
@@ -91,6 +100,31 @@ mod tests {
         assert_eq!(view.hover_line(&[1]).as_deref(), Some("counting lines…"), "repo roots keep their summary");
         assert_eq!(view.hover_line(&[0, 3]).as_deref(), Some("42 lines of code"));
         assert_eq!(view.hover_line(&[0]), None);
+    }
+
+    #[test]
+    fn lines_stay_hidden_while_a_repo_that_affects_them_is_pending() {
+        // outer repo [] ─ [0] ─ [0, 1] nested repo ─ [0, 1, 0] file ; [2] folder of the outer repo only
+        let lines = HashMap::from([(vec![], 9), (vec![0], 7), (vec![0, 1], 3), (vec![0, 1, 0], 3), (vec![2], 2)]);
+        let kinds = HashMap::from([(vec![], RepoKind::Repo), (vec![0, 1], RepoKind::Repo)]);
+        let counted = || LocResult::Counted(Default::default());
+        let lookup = |outer: LocResult, nested: LocResult, rel: &[usize]| {
+            let results = HashMap::from([(vec![], outer), (vec![0, 1], nested)]);
+            LocView { results: &results, kinds: &kinds, lines: &lines, base: &[] }.lines(rel)
+        };
+        // Nested counted, outer pending: the outer repo's folders stay blank, the nested repo's items show.
+        assert_eq!(lookup(LocResult::Pending, counted(), &[0]), None);
+        assert_eq!(lookup(LocResult::Pending, counted(), &[2]), None);
+        assert_eq!(lookup(LocResult::Pending, counted(), &[0, 1, 0]), Some(3));
+        // Both counted: everything shows.
+        assert_eq!(lookup(counted(), counted(), &[0]), Some(7));
+        // Outer counted, nested pending: folders at or above the nested repo blank, other outer folders shown.
+        assert_eq!(lookup(counted(), LocResult::Pending, &[0]), None);
+        assert_eq!(lookup(counted(), LocResult::Pending, &[0, 1]), None);
+        assert_eq!(lookup(counted(), LocResult::Pending, &[0, 1, 0]), None);
+        assert_eq!(lookup(counted(), LocResult::Pending, &[2]), Some(2));
+        // A failed repo is not pending.
+        assert_eq!(lookup(counted(), LocResult::Failed("x".into()), &[0]), Some(7));
     }
 
     #[test]
