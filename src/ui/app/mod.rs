@@ -408,8 +408,11 @@ impl App {
         let selected_rel = self.selected.as_deref().and_then(|s| s.strip_prefix(self.nav.as_slice()));
 
         if !query.is_empty() {
+            // The row's height is reserved while idle, so the list doesn't jump when a search starts or ends.
             if pending.search {
                 busy_row(ui, "Searching…");
+            } else {
+                ui.allocate_space(egui::vec2(0.0, ui.spacing().interact_size.y));
             }
             // While a search runs this is the previous result, so its title names its own query.
             if let Some((base, query, results)) = &self.search_results {
@@ -563,6 +566,7 @@ struct Pending {
 /// A spinner row above a list whose previous result stays visible while a new one is computed.
 fn busy_row(ui: &mut Ui, label: &str) {
     ui.horizontal(|ui| {
+        ui.set_min_height(ui.spacing().interact_size.y);
         ui.spinner();
         ui.label(RichText::new(label).color(theme::TEXT_3));
     });
