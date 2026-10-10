@@ -4,7 +4,8 @@ use std::collections::HashSet;
 
 use eframe::egui::{pos2, vec2, Align2, Color32, FontId, Rect, ScrollArea, Sense, Shape, Stroke, Ui};
 
-use super::Interaction;
+use super::{Interaction, LocView};
+use crate::loc::{LocResult, RepoKind};
 use crate::model::Node;
 use crate::util::{format_count, format_date, format_size, Category};
 
@@ -12,7 +13,7 @@ const ROW_H: f32 = 22.0;
 const INDENT: f32 = 16.0;
 /// Larger directories show their biggest children followed by a summary row.
 const MAX_CHILDREN: usize = 300;
-const COLS: [(&str, f32); 4] = [("Size", 90.0), ("% of parent", 150.0), ("Files", 80.0), ("Modified", 90.0)];
+const COLS: [(&str, f32); 5] = [("Lines of code", 100.0), ("Size", 90.0), ("% of parent", 150.0), ("Files", 80.0), ("Modified", 90.0)];
 
 struct Row {
     path: Vec<usize>,
@@ -22,7 +23,16 @@ struct Row {
 }
 
 /// `base` is the absolute path of `node`; `expanded` stores absolute paths, `selected` is relative.
-pub fn show(ui: &mut Ui, node: &Node, base: &[usize], expanded: &mut HashSet<Vec<usize>>, selected: Option<&[usize]>, out: &mut Interaction) {
+#[allow(clippy::too_many_arguments)]
+pub fn show(
+    ui: &mut Ui,
+    node: &Node,
+    base: &[usize],
+    expanded: &mut HashSet<Vec<usize>>,
+    selected: Option<&[usize]>,
+    loc: Option<LocView>,
+    out: &mut Interaction,
+) {
     let mut rows = Vec::new();
     flatten(node, &mut Vec::new(), 0, base, expanded, &mut rows);
 
@@ -42,7 +52,7 @@ pub fn show(ui: &mut Ui, node: &Node, base: &[usize], expanded: &mut HashSet<Vec
         ui.spacing_mut().item_spacing.y = 0.0;
         for idx in range {
             let row = &rows[idx];
-            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+            let (rect, mut resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
             let painter = ui.painter_at(rect);
             let visuals = ui.visuals();
             let is_selected = row.more.is_none() && selected == Some(row.path.as_slice());
@@ -62,7 +72,7 @@ pub fn show(ui: &mut Ui, node: &Node, base: &[usize], expanded: &mut HashSet<Vec
 
             if let Some((count, bytes)) = row.more {
                 painter.text(pos2(indent + 30.0, rect.center().y), Align2::LEFT_CENTER, format!("… {} more items", format_count(count as u64)), FontId::proportional(12.0), visuals.weak_text_color());
-                draw_columns(&painter, rect, fixed, bytes, parent.size, None, None, visuals.weak_text_color());
+                draw_columns(&painter, rect, fixed, None, bytes, parent.size, None, None, visuals.weak_text_color());
                 continue;
             }
             let Some(n) = node.get(&row.path) else { continue };
@@ -82,14 +92,23 @@ pub fn show(ui: &mut Ui, node: &Node, base: &[usize], expanded: &mut HashSet<Vec
             let icon = Rect::from_center_size(pos2(indent + 20.0, rect.center().y), vec2(10.0, 10.0));
             painter.rect_filled(icon, 2.0, Category::of(&n.name, n.is_dir).color());
             let name_clip = Rect::from_min_max(pos2(indent + 30.0, rect.min.y), pos2(name_right, rect.max.y));
-            painter.with_clip_rect(name_clip).text(
+            let name_rect = painter.with_clip_rect(name_clip).text(
                 pos2(name_clip.min.x, rect.center().y),
                 Align2::LEFT_CENTER,
                 &n.name,
                 FontId::proportional(13.0),
                 if n.is_dir { visuals.strong_text_color() } else { text },
             );
-            draw_columns(&painter, rect, fixed, n.size, parent.size, Some(n.files), Some(n.modified), text);
+            let repo = loc.and_then(|l| l.get(&row.path));
+            if let Some((kind, result)) = repo {
+                if name_rect.max.x + 60.0 < name_right {
+                    super::badge(&painter, pos2(name_rect.max.x + 6.0, 0.0), rect.center().y, kind);
+                }
+                if let LocResult::Failed(reason) = result {
+                    resp = resp.on_hover_text(reason);
+                }
+            }
+            draw_columns(&painter, rect, fixed, repo, n.size, parent.size, Some(n.files), Some(n.modified), text);
 
             if resp.double_clicked() && n.is_dir {
                 out.enter = Some(row.path.clone());
@@ -107,16 +126,33 @@ pub fn show(ui: &mut Ui, node: &Node, base: &[usize], expanded: &mut HashSet<Vec
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_columns(painter: &eframe::egui::Painter, rect: Rect, fixed: f32, size: u64, parent: u64, files: Option<u64>, modified: Option<i64>, text: Color32) {
+fn draw_columns(
+    painter: &eframe::egui::Painter,
+    rect: Rect,
+    fixed: f32,
+    repo: Option<(RepoKind, &LocResult)>,
+    size: u64,
+    parent: u64,
+    files: Option<u64>,
+    modified: Option<i64>,
+    text: Color32,
+) {
     let font = FontId::monospace(12.0);
     let mut x = rect.max.x - fixed;
     let y = rect.center().y;
 
     let w = COLS[0].1;
-    painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format_size(size), font.clone(), text);
+    if let Some((_, result)) = repo {
+        let color = if matches!(result, LocResult::Counted(_)) { text } else { crate::theme::TEXT_4 };
+        painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, crate::loc::cell_text(Some(result)), font.clone(), color);
+    }
     x += w;
 
     let w = COLS[1].1;
+    painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format_size(size), font.clone(), text);
+    x += w;
+
+    let w = COLS[2].1;
     let frac = (size as f64 / parent.max(1) as f64) as f32;
     let track = Rect::from_min_size(pos2(x + 8.0, y - 5.0), vec2(w - 64.0, 10.0));
     painter.rect_filled(track, 2.0, crate::theme::RAISED);
@@ -126,13 +162,13 @@ fn draw_columns(painter: &eframe::egui::Painter, rect: Rect, fixed: f32, size: u
     painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format!("{:.1}%", frac * 100.0), font.clone(), text);
     x += w;
 
-    let w = COLS[2].1;
+    let w = COLS[3].1;
     if let Some(f) = files {
         painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format_count(f), font.clone(), text);
     }
     x += w;
 
-    let w = COLS[3].1;
+    let w = COLS[4].1;
     if let Some(m) = modified {
         painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format_date(m), font, text);
     }

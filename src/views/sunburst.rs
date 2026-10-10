@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use eframe::egui::{pos2, vec2, Align2, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
-use super::{Interaction, Zoom};
+use super::{Interaction, LocView, Zoom};
 use crate::anim::lerp;
 use crate::model::Node;
 use crate::theme::{self, mix};
@@ -44,7 +44,7 @@ impl Window<'_> {
 
 /// `node` is drawn normally, or, with `zoom`, part-way towards its descendant `zoom.rel`
 /// (no interaction while zooming).
-pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, out: &mut Interaction) {
+pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, loc: Option<LocView>, out: &mut Interaction) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let painter = ui.painter_at(rect);
 
@@ -159,13 +159,14 @@ pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, out: &mut Interaction)
     if let Some((path, n)) = hovered.as_ref().and_then(|p| node.get(p).map(|n| (p, n))) {
         let color = segments.iter().find(|s| s.path.as_ref() == Some(path)).map(|s| s.base).unwrap_or(theme::ACCENT);
         let parent = node.get(&path[..path.len() - 1]).unwrap_or(node);
-        response.on_hover_ui_at_pointer(|ui| hover_card(ui, node, path, n, parent, color));
+        let extra = loc.and_then(|l| l.get(path)).map(|(_, r)| crate::loc::hover_line(r));
+        response.on_hover_ui_at_pointer(|ui| hover_card(ui, node, path, n, parent, color, extra));
     }
     out.hovered = hovered;
 }
 
 /// The floating card shown next to the pointer.
-pub fn hover_card(ui: &mut Ui, root: &Node, path: &[usize], n: &Node, parent: &Node, color: Color32) {
+pub fn hover_card(ui: &mut Ui, root: &Node, path: &[usize], n: &Node, parent: &Node, color: Color32, extra: Option<String>) {
     ui.set_min_width(180.0);
     ui.spacing_mut().item_spacing.y = 3.0;
     let names: Vec<&str> = (1..=path.len()).filter_map(|k| root.get(&path[..k])).map(|n| n.name.as_str()).collect();
@@ -184,6 +185,9 @@ pub fn hover_card(ui: &mut Ui, root: &Node, path: &[usize], n: &Node, parent: &N
         format!("{} · click to select", crate::util::kind_label(&n.name, false))
     };
     ui.label(egui_text(&sub, theme::regular(11.0), theme::TEXT_3));
+    if let Some(extra) = extra {
+        ui.label(egui_text(&extra, theme::regular(11.0), theme::TEXT_3));
+    }
 }
 
 fn egui_text(s: &str, font: eframe::egui::FontId, color: Color32) -> eframe::egui::RichText {

@@ -221,10 +221,6 @@ impl App {
         }
     }
 
-    fn loc_view<'a>(&'a self, base: &'a [usize]) -> Option<LocView<'a>> {
-        self.loc.as_ref().map(|s| LocView { results: &s.results, kinds: &s.kinds, base })
-    }
-
     // ── Navigation ────────────────────────────────────────────────────────
 
     fn navigate(&mut self, target: Vec<usize>) {
@@ -692,6 +688,7 @@ impl App {
         }
 
         let Some(node) = self.root.as_ref().and_then(|r| r.get(drawn)) else { return action };
+        let loc_view = self.loc.as_ref().map(|s| LocView { results: &s.results, kinds: &s.kinds, base: drawn });
         let selected_rel = self.selected.as_deref().and_then(|s| s.strip_prefix(self.nav.as_slice()));
 
         if !query.is_empty() {
@@ -706,7 +703,7 @@ impl App {
             return action;
         }
         match self.view {
-            View::Sunburst => sunburst::show(ui, node, zoom, &mut action),
+            View::Sunburst => sunburst::show(ui, node, zoom, loc_view, &mut action),
             View::Treemap => {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Colour").color(theme::TEXT_3));
@@ -717,9 +714,9 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
-                treemap::show(ui, node, self.color_mode, zoom, &mut action);
+                treemap::show(ui, node, self.color_mode, zoom, loc_view, &mut action);
             }
-            View::Outline => list::show(ui, node, &self.nav, &mut self.expanded, selected_rel, &mut action),
+            View::Outline => list::show(ui, node, &self.nav, &mut self.expanded, selected_rel, loc_view, &mut action),
             View::Types => {
                 if let Some((_, s)) = &self.stats {
                     stats::show_types(ui, s);

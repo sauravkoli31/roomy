@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use eframe::egui::{vec2, Painter, Pos2, Rect, Stroke, StrokeKind};
+
 use crate::loc::{LocResult, RepoKind};
 
 pub mod list;
@@ -40,6 +42,22 @@ impl<'a> LocView<'a> {
     }
 }
 
+pub fn badge_label(kind: RepoKind) -> &'static str {
+    match kind {
+        RepoKind::Repo => "git",
+        RepoKind::Linked => "linked",
+    }
+}
+
+/// Small outlined pill after a repo's name; returns its rect.
+pub fn badge(painter: &Painter, left: Pos2, y: f32, kind: RepoKind) -> Rect {
+    let galley = painter.layout_no_wrap(badge_label(kind).to_owned(), crate::theme::medium(10.0), crate::theme::TEXT_3);
+    let rect = Rect::from_min_size(Pos2::new(left.x, y - 8.0), vec2(galley.size().x + 10.0, 16.0));
+    painter.rect(rect, 4, crate::theme::FIELD, Stroke::new(1.0, crate::theme::LINE_STRONG), StrokeKind::Inside);
+    painter.galley(rect.center() - galley.size() / 2.0, galley, crate::theme::TEXT_3);
+    rect
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +69,11 @@ mod tests {
         let view = LocView { results: &results, kinds: &kinds, base: &[2] };
         assert_eq!(view.get(&[1]), Some((RepoKind::Linked, &LocResult::Pending)));
         assert_eq!(view.get(&[0]), None);
+    }
+
+    #[test]
+    fn badge_labels() {
+        assert_eq!(badge_label(RepoKind::Repo), "git");
+        assert_eq!(badge_label(RepoKind::Linked), "linked");
     }
 }

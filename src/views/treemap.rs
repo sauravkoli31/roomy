@@ -2,7 +2,7 @@
 
 use eframe::egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
-use super::{Interaction, Zoom};
+use super::{Interaction, LocView, Zoom};
 use crate::anim::smoothstep;
 use crate::model::Node;
 use crate::util::{age_color, format_count, format_date, format_size, heat, Category};
@@ -39,7 +39,7 @@ struct Tile {
 
 /// `node` is drawn normally, or, with `zoom`, part-way towards its descendant `zoom.rel`
 /// (no interaction while zooming).
-pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, out: &mut Interaction) {
+pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, loc: Option<LocView>, out: &mut Interaction) {
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
     let painter = ui.painter_at(rect);
     let area = rect.shrink(1.0);
@@ -102,6 +102,9 @@ pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, out: 
                     ui.label(format!("{} files — click to open", format_count(n.files)));
                 } else {
                     ui.label(format!("Modified {}", format_date(n.modified)));
+                }
+                if let Some((_, r)) = loc.and_then(|l| l.get(path)) {
+                    ui.label(crate::loc::hover_line(r));
                 }
             });
         }
