@@ -49,3 +49,7 @@ Building for an architecture other than your machine's runs under emulation and 
 ## Fonts
 
 The Geist and Geist Mono fonts in `assets/fonts` are by Vercel and licensed under the SIL Open Font License (see `assets/fonts/OFL.txt`).
+
+## License
+
+Folder Size is released under the [MIT License](LICENSE). The bundled fonts keep their own license (see above).

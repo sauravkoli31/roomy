@@ -3,6 +3,7 @@ name = "folder-size"
 version = "0.1.0"
 edition = "2021"
 description = "A DaisyDisk / TreeSize style disk usage analyzer"
+license = "MIT"
 
 [dependencies]
 eframe = "0.32"
@@ -23,7 +24,8 @@ lto = "thin"
 
 [package.metadata.deb]
 maintainer = "Saurav Koli <9056652+sauravkoli31@users.noreply.github.com>"
-copyright = "Copyright Saurav Koli"
+copyright = "2026, Saurav Koli"
+license-file = ["LICENSE", "0"]
 section = "utils"
 priority = "optional"
 extended-description = "A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with egui."
@@ -40,4 +42,6 @@ assets = [
     ["assets/icons/hicolor/128x128/apps/folder-size.png", "usr/share/icons/hicolor/128x128/apps/folder-size.png", "644"],
     ["assets/icons/hicolor/256x256/apps/folder-size.png", "usr/share/icons/hicolor/256x256/apps/folder-size.png", "644"],
     ["README.md", "usr/share/doc/folder-size/README.md", "644"],
+    # The Geist fonts are compiled into the binary; the OFL requires its text to travel with it.
+    ["assets/fonts/OFL.txt", "usr/share/doc/folder-size/fonts/OFL.txt", "644"],
 ]
