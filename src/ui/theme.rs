@@ -234,6 +234,7 @@ pub fn secondary_button(ui: &mut Ui, text: &str, size: egui::Vec2) -> Response {
 pub enum Icon {
     Back,
     Forward,
+    Up,
     Disk,
     Folder,
     Home,
@@ -255,6 +256,9 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         }
         Icon::Forward => {
             line(vec![p(6.0, 3.0), p(11.0, 8.0), p(6.0, 13.0)]);
+        }
+        Icon::Up => {
+            line(vec![p(3.0, 10.0), p(8.0, 5.0), p(13.0, 10.0)]);
         }
         Icon::Disk => {
             painter.rect_stroke(Rect::from_min_max(p(2.0, 4.0), p(14.0, 12.0)), 2.0 * s, stroke, StrokeKind::Middle);

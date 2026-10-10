@@ -26,6 +26,9 @@ impl App {
             if theme::icon_button(ui, Icon::Forward, !self.forward.is_empty(), "Forward  ⌘]").clicked() {
                 self.go_forward();
             }
+            if theme::icon_button(ui, Icon::Up, !self.nav.is_empty(), "Enclosing folder  ⌘↑").clicked() {
+                self.go_up();
+            }
             ui.add_space(12.0);
             ui.spacing_mut().item_spacing.x = 6.0;
 
