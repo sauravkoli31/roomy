@@ -33,7 +33,8 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
     }
     let fd = Fd(fd);
 
-    // Attributes are packed in the buffer in this bit order, except that RETURNED_ATTRS
+    // Attributes are packed in the buffer in this bit order (common, then directory,
+    // then file attributes), except that RETURNED_ATTRS
     // always comes first and ERROR directly after it.
     let mut attrs = libc::attrlist {
         bitmapcount: libc::ATTR_BIT_MAP_COUNT,
@@ -46,7 +47,7 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
             | libc::ATTR_CMN_FILEID
             | ATTR_CMN_ERROR,
         volattr: 0,
-        dirattr: 0,
+        dirattr: libc::ATTR_DIR_MOUNTSTATUS,
         fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
         forkattr: 0,
     };
@@ -76,7 +77,7 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                 let mut p = entry.add(4);
                 let returned: libc::attribute_set_t = read(p);
                 p = p.add(size_of::<libc::attribute_set_t>());
-                let (common, file) = (returned.commonattr, returned.fileattr);
+                let (common, dir, file) = (returned.commonattr, returned.dirattr, returned.fileattr);
 
                 let mut error = 0u32;
                 if common & ATTR_CMN_ERROR != 0 {
@@ -111,6 +112,11 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                     ino = read(p);
                     p = p.add(8);
                 }
+                let mut mount_point = false;
+                if dir & libc::ATTR_DIR_MOUNTSTATUS != 0 {
+                    mount_point = read::<u32>(p) & libc::DIR_MNTSTATUS_MNTPOINT != 0;
+                    p = p.add(4);
+                }
                 let mut nlink = 1u32;
                 if file & libc::ATTR_FILE_LINKCOUNT != 0 {
                     nlink = read(p);
@@ -125,7 +131,7 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                 if error != 0 || name.is_empty() {
                     listing.errors += 1;
                 } else if objtype == VDIR {
-                    scanner.push_dir(listing, path.join(&name), name, modified);
+                    scanner.push_dir(node, listing, path.join(&name), name, modified, dev as u64, mount_point);
                 } else {
                     let size = scanner.dedup_hard_link(nlink as u64, dev as u64, ino, alloc.max(0) as u64);
                     listing.push_file(node, name, size, modified);

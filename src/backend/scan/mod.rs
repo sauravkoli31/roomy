@@ -57,6 +57,7 @@ pub fn spawn(path: PathBuf, progress: Arc<Progress>, notify: impl Fn() + Send + 
                     progress: progress.clone(),
                     seen_inodes: Mutex::new(HashSet::new()),
                     skip: skip_list(&path),
+                    root_dev: device(&meta),
                 };
                 let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
                 let root = scan_pool().install(|| scanner.scan_dir(&path, name, mtime(&meta)));
@@ -86,6 +87,23 @@ fn skip_list(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+#[cfg(unix)]
+fn device(meta: &Metadata) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    meta.dev()
+}
+
+#[cfg(not(unix))]
+fn device(_: &Metadata) -> u64 {
+    0
+}
+
+/// A folder on another device, or flagged as a mount point, is another filesystem
+/// (network share, disk image, other volume) and is not descended into.
+fn is_boundary(root_dev: u64, dev: u64, mount_point: bool) -> bool {
+    mount_point || dev != root_dev
+}
+
 fn mtime(meta: &Metadata) -> i64 {
     meta.modified()
         .ok()
@@ -99,6 +117,8 @@ struct Scanner {
     /// Hard-linked files are only counted once.
     seen_inodes: Mutex<HashSet<(u64, u64)>>,
     skip: Vec<PathBuf>,
+    /// Device of the scan root; folders on other devices are not entered.
+    root_dev: u64,
 }
 
 impl Scanner {
@@ -153,7 +173,7 @@ impl Scanner {
                 continue;
             };
             if meta.is_dir() {
-                self.push_dir(listing, entry.path(), name, mtime(&meta));
+                self.push_dir(node, listing, entry.path(), name, mtime(&meta), device(&meta), false);
             } else {
                 let size = self.allocated_size(&meta);
                 listing.push_file(node, name, size, mtime(&meta));
@@ -162,8 +182,16 @@ impl Scanner {
         true
     }
 
-    fn push_dir(&self, listing: &mut Listing, path: PathBuf, name: String, modified: i64) {
-        if !self.skip.contains(&path) {
+    /// Queue a folder for scanning. A folder on another filesystem is kept as an
+    /// empty node so it still shows up, but is not entered.
+    #[allow(clippy::too_many_arguments)]
+    fn push_dir(&self, node: &mut Node, listing: &mut Listing, path: PathBuf, name: String, modified: i64, dev: u64, mount_point: bool) {
+        if self.skip.contains(&path) {
+            return;
+        }
+        if is_boundary(self.root_dev, dev, mount_point) {
+            node.children.push(Node::dir(name, modified));
+        } else {
             listing.subdirs.push((path, name, modified));
         }
     }
@@ -210,8 +238,70 @@ impl Listing {
 mod tests {
     use super::*;
 
-    fn scanner() -> Scanner {
-        Scanner { progress: Arc::default(), seen_inodes: Mutex::default(), skip: Vec::new() }
+    fn scanner(root: &Path) -> Scanner {
+        let root_dev = device(&fs::symlink_metadata(root).unwrap());
+        Scanner { progress: Arc::default(), seen_inodes: Mutex::default(), skip: Vec::new(), root_dev }
+    }
+
+    #[test]
+    fn boundary_decision() {
+        assert!(!is_boundary(5, 5, false));
+        assert!(is_boundary(5, 6, false));
+        assert!(is_boundary(5, 5, true));
+        assert!(is_boundary(5, 6, true));
+    }
+
+    /// Detaches the disk image on every exit path.
+    struct Mounted(PathBuf);
+
+    impl Drop for Mounted {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("hdiutil").arg("detach").arg("-force").arg(&self.0).output();
+        }
+    }
+
+    #[test]
+    fn scan_does_not_enter_mounted_volume() {
+        use std::process::Command;
+        let tmp = std::env::temp_dir().join(format!("folder-size-mnt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let mnt = tmp.join("scanroot/mnt");
+        fs::create_dir_all(&mnt).unwrap();
+        fs::write(tmp.join("scanroot/outside"), vec![1u8; 10_000]).unwrap();
+        let img = tmp.join("img.dmg");
+        let created = Command::new("hdiutil").args(["create", "-size", "2m", "-fs", "HFS+", "-volname", "T"]).arg(&img).output();
+        if !created.is_ok_and(|o| o.status.success()) {
+            eprintln!("skipping: hdiutil create failed");
+            let _ = fs::remove_dir_all(&tmp);
+            return;
+        }
+        let attached = Command::new("hdiutil").args(["attach", "-nobrowse", "-mountpoint"]).arg(&mnt).arg(&img).output();
+        if !attached.is_ok_and(|o| o.status.success()) {
+            eprintln!("skipping: hdiutil attach failed");
+            let _ = fs::remove_dir_all(&tmp);
+            return;
+        }
+        let guard = Mounted(mnt.clone());
+        fs::write(mnt.join("inside"), vec![2u8; 200_000]).unwrap();
+
+        let root = tmp.join("scanroot");
+        let s = scanner(&root);
+        // Record what the bulk call reports for the mount point.
+        let mut node = Node::dir(String::new(), 0);
+        let mut listing = Listing::default();
+        assert!(macos::list(&s, &root, &mut node, &mut listing));
+        assert!(listing.subdirs.is_empty(), "mount point was queued for scanning");
+        assert!(node.children.iter().any(|c| c.name == "mnt" && c.is_dir && c.children.is_empty()));
+
+        let progress: Arc<Progress> = Arc::default();
+        let rx = spawn(root.clone(), progress, || {});
+        let ScanResult::Done { root: tree, .. } = rx.recv().unwrap() else { panic!("scan failed") };
+        let mnt_node = tree.children.iter().find(|c| c.name == "mnt").expect("mount point still listed");
+        assert!(mnt_node.is_dir && mnt_node.children.is_empty() && mnt_node.size == 0);
+        assert!(tree.size < 100_000, "image contents were counted: {}", tree.size);
+
+        drop(guard);
+        let _ = fs::remove_dir_all(&tmp);
     }
 
     /// Flatten a folder tree into sorted (path, size, is_dir, modified) rows using one lister.
@@ -243,8 +333,8 @@ mod tests {
         fs::write(root.join("sub/deeper/f"), vec![2u8; 70_000]).unwrap();
 
         let (mut std_rows, mut bulk_rows) = (Vec::new(), Vec::new());
-        walk(&scanner(), &root, false, "", &mut std_rows);
-        walk(&scanner(), &root, true, "", &mut bulk_rows);
+        walk(&scanner(&root), &root, false, "", &mut std_rows);
+        walk(&scanner(&root), &root, true, "", &mut bulk_rows);
         fs::remove_dir_all(&root).unwrap();
 
         assert_eq!(bulk_rows, std_rows);
