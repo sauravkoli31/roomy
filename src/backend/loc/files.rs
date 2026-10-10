@@ -1,20 +1,49 @@
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 
 use super::cancelled;
+
+/// Whether running `git` is safe and possible, checked once per process. On macOS `/usr/bin/git` is
+/// a shim that pops up the Command Line Tools installer, so it only counts when the tools are
+/// installed or some other git is on PATH.
+fn git_usable() -> bool {
+    static USABLE: OnceLock<bool> = OnceLock::new();
+    *USABLE.get_or_init(|| {
+        let succeeds = |program: &str, arg: &str| {
+            Command::new(program).arg(arg).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        };
+        if cfg!(target_os = "macos") {
+            succeeds("xcode-select", "-p") || non_shim_git_on_path()
+        } else {
+            succeeds("git", "--version")
+        }
+    })
+}
+
+fn non_shim_git_on_path() -> bool {
+    let Some(path) = std::env::var_os("PATH") else { return false };
+    std::env::split_paths(&path).map(|d| d.join("git")).any(|g| g.is_file() && g != Path::new("/usr/bin/git"))
+}
 
 /// Tracked files plus untracked files git doesn't ignore, straight from git. Tracked files count
 /// even when a `.gitignore` pattern matches them (e.g. a venv's `*`). `None` when git is missing
 /// or `dir` is not a work tree.
 pub(super) fn git_files(dir: &Path, nested: &[PathBuf]) -> Option<Vec<PathBuf>> {
-    let out = std::process::Command::new("git")
+    if !git_usable() {
+        return None;
+    }
+    let out = Command::new("git")
+        // Counting must never write to scanned repos (e.g. refreshing the index).
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")
         .arg(dir)
         // Scanned folders are untrusted: a repo's own config must not run commands on index reads.
         .args(["-c", "core.fsmonitor=false"])
         .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
-        .stderr(std::process::Stdio::null())
+        .stderr(Stdio::null())
         .output()
         .ok()?;
     if !out.status.success() {
