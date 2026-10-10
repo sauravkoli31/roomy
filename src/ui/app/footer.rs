@@ -1,8 +1,9 @@
 use std::sync::atomic::Ordering;
 
-use eframe::egui::{self, vec2, Align, Layout, RichText, Sense, Ui};
+use eframe::egui::{self, vec2, Align, Layout, RichText, Sense, Stroke, Ui};
 
 use super::{tilde, App};
+use crate::backend::platform;
 use crate::ui::format::{footer_text, format_count, format_rate, format_size};
 use crate::ui::progress::eta_line;
 use crate::ui::theme;
@@ -50,8 +51,20 @@ impl App {
                 }
             }
             if s.errors > 0 {
-                ui.label(dim(format!("{} items unreadable — grant Full Disk Access", format_count(s.errors))).color(theme::WARN))
-                    .on_hover_text("System Settings › Privacy & Security › Full Disk Access");
+                ui.label(dim(format!("{} items unreadable", format_count(s.errors))).color(theme::WARN));
+                if platform::has_full_disk_access_settings() {
+                    let grant = egui::Button::new(dim("Grant Full Disk Access".into()).color(theme::WARN))
+                        .fill(theme::CONTROL)
+                        .stroke(Stroke::new(1.0, theme::LINE_STRONG))
+                        .corner_radius(5)
+                        .min_size(vec2(0.0, 18.0));
+                    let hint = "Opens System Settings › Privacy & Security › Full Disk Access.\n\
+                                Turn on Folder Size (or your terminal, if you launch it from one),\n\
+                                then quit and reopen the app and rescan.";
+                    if ui.add(grant).on_hover_text(hint).clicked() {
+                        platform::open_full_disk_access_settings();
+                    }
+                }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add(egui::Label::new(dim("Rescan ⌘R".into())).sense(Sense::click())).clicked() {

@@ -55,3 +55,19 @@ pub fn reveal(path: &Path) {
         eprintln!("could not reveal {}: {e}", path.display());
     }
 }
+
+/// Whether the OS has a Full Disk Access setting the app can open.
+pub fn has_full_disk_access_settings() -> bool {
+    cfg!(target_os = "macos")
+}
+
+/// Open System Settings at Privacy & Security › Full Disk Access (macOS only).
+pub fn open_full_disk_access_settings() {
+    if !has_full_disk_access_settings() {
+        return;
+    }
+    let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
+    if let Err(e) = std::process::Command::new("open").arg(url).spawn() {
+        eprintln!("could not open Full Disk Access settings: {e}");
+    }
+}
