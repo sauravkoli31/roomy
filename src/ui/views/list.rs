@@ -5,9 +5,11 @@ use std::collections::HashSet;
 use eframe::egui::{pos2, vec2, Align2, Color32, FontId, Rect, ScrollArea, Sense, Shape, Stroke, Ui};
 
 use super::{Interaction, LocView};
-use crate::loc::{LocResult, RepoKind};
-use crate::model::Node;
-use crate::util::{format_count, format_date, format_size, Category};
+use crate::backend::filetype::Category;
+use crate::backend::loc::{LocResult, RepoKind};
+use crate::backend::model::Node;
+use crate::ui::colors::CategoryColor;
+use crate::ui::format::{format_count, format_date, format_size};
 
 const ROW_H: f32 = 22.0;
 const INDENT: f32 = 16.0;
@@ -143,8 +145,8 @@ fn draw_columns(
 
     let w = COLS[0].1;
     if let Some((_, result)) = repo {
-        let color = if matches!(result, LocResult::Counted(_)) { text } else { crate::theme::TEXT_4 };
-        painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, crate::loc::cell_text(Some(result)), font.clone(), color);
+        let color = if matches!(result, LocResult::Counted(_)) { text } else { crate::ui::theme::TEXT_4 };
+        painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, crate::ui::format::cell_text(Some(result)), font.clone(), color);
     }
     x += w;
 
@@ -155,10 +157,10 @@ fn draw_columns(
     let w = COLS[2].1;
     let frac = (size as f64 / parent.max(1) as f64) as f32;
     let track = Rect::from_min_size(pos2(x + 8.0, y - 5.0), vec2(w - 64.0, 10.0));
-    painter.rect_filled(track, 2.0, crate::theme::RAISED);
+    painter.rect_filled(track, 2.0, crate::ui::theme::RAISED);
     let mut bar = track;
     bar.set_width(track.width() * frac.clamp(0.0, 1.0));
-    painter.rect_filled(bar, 2.0, crate::theme::ACCENT);
+    painter.rect_filled(bar, 2.0, crate::ui::theme::ACCENT);
     painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format!("{:.1}%", frac * 100.0), font.clone(), text);
     x += w;
 

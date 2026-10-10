@@ -2,9 +2,9 @@
 
 use eframe::egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Sense, Ui};
 
-use crate::loc::{cell_text, top_languages, LocResult, RepoKind};
-use crate::theme;
-use crate::util::format_size;
+use crate::backend::loc::{LocResult, RepoKind};
+use crate::ui::format::{cell_text, format_size, top_languages};
+use crate::ui::theme;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SortKey {
@@ -165,7 +165,7 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::loc::{Counts, RepoStats};
+    use crate::backend::loc::{Counts, RepoStats};
 
     fn counted(code: u64) -> LocResult {
         LocResult::Counted(RepoStats { total: Counts { code, ..Default::default() }, languages: vec![] })

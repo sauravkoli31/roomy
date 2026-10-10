@@ -1,4 +1,5 @@
-use eframe::egui::Color32;
+use crate::backend::filetype::{extension, Category};
+use crate::backend::loc::{LocResult, RepoStats};
 
 pub fn format_size(bytes: u64) -> String {
     const UNITS: [&str; 6] = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -55,112 +56,6 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-/// Heat-map gradient: 0 = cool blue, 1 = hot red.
-pub fn heat(t: f32) -> Color32 {
-    const STOPS: [(f32, [u8; 3]); 6] = [
-        (0.0, [49, 54, 149]),
-        (0.2, [69, 117, 180]),
-        (0.4, [116, 196, 160]),
-        (0.6, [254, 224, 120]),
-        (0.8, [244, 109, 67]),
-        (1.0, [190, 24, 38]),
-    ];
-    let t = t.clamp(0.0, 1.0);
-    for pair in STOPS.windows(2) {
-        let ((t0, c0), (t1, c1)) = (pair[0], pair[1]);
-        if t <= t1 {
-            let f = (t - t0) / (t1 - t0);
-            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * f).round() as u8;
-            return Color32::from_rgb(mix(c0[0], c1[0]), mix(c0[1], c1[1]), mix(c0[2], c1[2]));
-        }
-    }
-    Color32::from_rgb(190, 24, 38)
-}
-
-/// Heat colour for a file's age: recently modified files are hot.
-pub fn age_color(modified: i64, now: i64) -> Color32 {
-    let days = ((now - modified).max(0) as f32) / 86_400.0;
-    heat(1.0 - ((days + 1.0).log10() / 3651f32.log10()))
-}
-
-pub fn extension(name: &str) -> String {
-    match name.rsplit_once('.') {
-        Some((stem, ext)) if !stem.is_empty() && ext.len() <= 10 => ext.to_ascii_lowercase(),
-        _ => "(none)".into(),
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Category {
-    Folder,
-    Image,
-    Video,
-    Audio,
-    Archive,
-    Document,
-    Code,
-    Application,
-    Other,
-}
-
-impl Category {
-    pub fn of(name: &str, is_dir: bool) -> Self {
-        let ext = extension(name);
-        if is_dir {
-            return if matches!(ext.as_str(), "app" | "framework" | "bundle") {
-                Category::Application
-            } else {
-                Category::Folder
-            };
-        }
-        match ext.as_str() {
-            "jpg" | "jpeg" | "png" | "gif" | "bmp" | "tif" | "tiff" | "heic" | "webp" | "svg" | "raw"
-            | "cr2" | "nef" | "arw" | "dng" | "psd" | "ico" | "icns" => Category::Image,
-            "mp4" | "mov" | "mkv" | "avi" | "wmv" | "m4v" | "webm" | "flv" | "mpg" | "mpeg" => Category::Video,
-            "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "aiff" | "aif" | "wma" => Category::Audio,
-            "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" | "dmg" | "iso" | "pkg" | "zst"
-            | "img" => Category::Archive,
-            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "txt" | "md" | "rtf" | "pages"
-            | "numbers" | "key" | "csv" | "epub" | "odt" => Category::Document,
-            "rs" | "c" | "h" | "cpp" | "hpp" | "py" | "js" | "ts" | "tsx" | "jsx" | "go" | "java"
-            | "swift" | "kt" | "rb" | "php" | "html" | "css" | "json" | "toml" | "yaml" | "yml" | "xml"
-            | "sh" | "sql" | "rlib" | "rmeta" | "o" | "a" => Category::Code,
-            "exe" | "dll" | "so" | "dylib" | "app" | "msi" | "deb" | "rpm" | "apk" | "jar" | "wasm" => {
-                Category::Application
-            }
-            _ => Category::Other,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Category::Folder => "Folders",
-            Category::Image => "Images",
-            Category::Video => "Video",
-            Category::Audio => "Audio",
-            Category::Archive => "Archives & disk images",
-            Category::Document => "Documents",
-            Category::Code => "Code & build output",
-            Category::Application => "Applications & libraries",
-            Category::Other => "Other",
-        }
-    }
-
-    pub fn color(self) -> Color32 {
-        match self {
-            Category::Folder => Color32::from_rgb(120, 130, 150),
-            Category::Image => Color32::from_rgb(76, 175, 80),
-            Category::Video => Color32::from_rgb(229, 57, 53),
-            Category::Audio => Color32::from_rgb(171, 71, 188),
-            Category::Archive => Color32::from_rgb(255, 160, 0),
-            Category::Document => Color32::from_rgb(30, 136, 229),
-            Category::Code => Color32::from_rgb(0, 172, 193),
-            Category::Application => Color32::from_rgb(141, 110, 99),
-            Category::Other => Color32::from_rgb(158, 158, 158),
-        }
-    }
-}
-
 /// Short counts for tight spaces: `9,999`, `12.3k`, `1.2M`.
 pub fn format_compact(n: u64) -> String {
     match n {
@@ -215,9 +110,46 @@ pub fn kind_label(name: &str, is_dir: bool) -> String {
     }
 }
 
+/// Outline / Repos cell: blank for non-repos, `…` pending, `—` failed, else code lines.
+pub fn cell_text(result: Option<&LocResult>) -> String {
+    match result {
+        None => String::new(),
+        Some(LocResult::Pending) => "…".into(),
+        Some(LocResult::Failed(_)) => "—".into(),
+        Some(LocResult::Counted(s)) => format_count(s.total.code),
+    }
+}
+
+pub fn top_languages(stats: &RepoStats, n: usize) -> String {
+    stats.languages.iter().take(n).map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// Extra line on hover cards for repos.
+pub fn hover_line(result: &LocResult) -> String {
+    match result {
+        LocResult::Pending => "counting lines…".into(),
+        LocResult::Failed(_) => "lines of code unavailable".into(),
+        LocResult::Counted(s) if s.languages.is_empty() => "no source files".into(),
+        LocResult::Counted(s) => format!("{} lines of code · {}", format_count(s.total.code), top_languages(s, 2)),
+    }
+}
+
+pub fn footer_text(done: usize, total: usize, code: u64, finished: bool) -> Option<String> {
+    if total == 0 {
+        return None;
+    }
+    if !finished {
+        return Some(format!("Counting code · {done} / {total} repos"));
+    }
+    let noun = if total == 1 { "repo" } else { "repos" };
+    Some(format!("{total} {noun} · {} lines of code", format_compact(code)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::loc::Counts;
+    use crate::ui::colors::language_color;
 
     #[test]
     fn formats() {
@@ -232,5 +164,24 @@ mod tests {
         assert_eq!(format_compact(9_999), "9,999");
         assert_eq!(format_compact(12_345), "12.3k");
         assert_eq!(format_compact(1_234_567), "1.2M");
+    }
+
+    #[test]
+    fn display_text() {
+        let counted = LocResult::Counted(RepoStats {
+            total: Counts { files: 3, code: 128_400, comments: 0, blanks: 0 },
+            languages: vec![("Rust".into(), Counts::default()), ("TypeScript".into(), Counts::default())],
+        });
+        assert_eq!(cell_text(None), "");
+        assert_eq!(cell_text(Some(&LocResult::Pending)), "…");
+        assert_eq!(cell_text(Some(&LocResult::Failed("x".into()))), "—");
+        assert_eq!(cell_text(Some(&counted)), "128,400");
+        assert_eq!(hover_line(&counted), "128,400 lines of code · Rust, TypeScript");
+        assert_eq!(hover_line(&LocResult::Pending), "counting lines…");
+        assert_eq!(footer_text(12, 40, 0, false).as_deref(), Some("Counting code · 12 / 40 repos"));
+        assert_eq!(footer_text(40, 40, 1_234_567, true).as_deref(), Some("40 repos · 1.2M lines of code"));
+        assert_eq!(footer_text(1, 1, 50, true).as_deref(), Some("1 repo · 50 lines of code"));
+        assert_eq!(footer_text(0, 0, 0, true), None);
+        assert_eq!(language_color("Rust"), language_color("Rust"));
     }
 }

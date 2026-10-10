@@ -1,11 +1,5 @@
-mod anim;
-mod app;
-mod loc;
-mod model;
-mod scan;
-mod theme;
-mod util;
-mod views;
+mod backend;
+mod ui;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -23,5 +17,5 @@ fn main() -> eframe::Result {
     };
     // Optional: start scanning a path passed on the command line.
     let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
-    eframe::run_native("Folder Size", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, initial)))))
+    eframe::run_native("Folder Size", options, Box::new(move |cc| Ok(Box::new(ui::app::App::new(cc, initial)))))
 }

@@ -5,10 +5,10 @@ use std::f32::consts::TAU;
 use eframe::egui::{pos2, vec2, Align2, Color32, Mesh, Pos2, Rect, Sense, Shape, Stroke, Ui};
 
 use super::{Interaction, LocView, Zoom};
-use crate::anim::lerp;
-use crate::model::Node;
-use crate::theme::{self, mix};
-use crate::util::{format_count, format_size};
+use crate::backend::model::Node;
+use crate::ui::anim::lerp;
+use crate::ui::format::{format_count, format_size};
+use crate::ui::theme::{self, mix};
 
 const MAX_DEPTH: usize = 6;
 /// Segments thinner than this (radians) are merged into a grey "smaller items" wedge.
@@ -159,7 +159,7 @@ pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, loc: Option<LocView>, 
     if let Some((path, n)) = hovered.as_ref().and_then(|p| node.get(p).map(|n| (p, n))) {
         let color = segments.iter().find(|s| s.path.as_ref() == Some(path)).map(|s| s.base).unwrap_or(theme::ACCENT);
         let parent = node.get(&path[..path.len() - 1]).unwrap_or(node);
-        let extra = loc.and_then(|l| l.get(path)).map(|(_, r)| crate::loc::hover_line(r));
+        let extra = loc.and_then(|l| l.get(path)).map(|(_, r)| crate::ui::format::hover_line(r));
         response.on_hover_ui_at_pointer(|ui| hover_card(ui, node, path, n, parent, color, extra));
     }
     out.hovered = hovered;
@@ -182,7 +182,7 @@ pub fn hover_card(ui: &mut Ui, root: &Node, path: &[usize], n: &Node, parent: &N
         let dirs = n.children.iter().filter(|c| c.is_dir).count();
         format!("{} folders · {} files · click to open", format_count(dirs as u64), format_count(n.files))
     } else {
-        format!("{} · click to select", crate::util::kind_label(&n.name, false))
+        format!("{} · click to select", crate::ui::format::kind_label(&n.name, false))
     };
     ui.label(egui_text(&sub, theme::regular(11.0), theme::TEXT_3));
     if let Some(extra) = extra {

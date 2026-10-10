@@ -3,9 +3,11 @@
 use eframe::egui::{pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 
 use super::{Interaction, LocView, Zoom};
-use crate::anim::smoothstep;
-use crate::model::Node;
-use crate::util::{age_color, format_count, format_date, format_size, heat, Category};
+use crate::backend::filetype::Category;
+use crate::backend::model::Node;
+use crate::ui::anim::smoothstep;
+use crate::ui::colors::{age_color, heat, CategoryColor};
+use crate::ui::format::{format_count, format_date, format_size};
 
 const MAX_DEPTH: usize = 5;
 const HEADER: f32 = 15.0;
@@ -46,7 +48,7 @@ pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, loc: 
     let style = Style {
         mode,
         dark: ui.visuals().dark_mode,
-        now: crate::util::now_secs(),
+        now: crate::ui::format::now_secs(),
         header_text: ui.visuals().strong_text_color(),
     };
 
@@ -63,7 +65,7 @@ pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, loc: 
                 let child_rect = xf.rect(from);
                 let mut front = painter.clone();
                 front.set_opacity(smoothstep(0.1, 0.8, z.amount));
-                front.rect_filled(child_rect, 0, crate::theme::BG);
+                front.rect_filled(child_rect, 0, crate::ui::theme::BG);
                 paint(&front, target, &tiles_of(target, child_rect), &style, None, None);
             }
             (_, target) => {
@@ -104,7 +106,7 @@ pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, loc: 
                     ui.label(format!("Modified {}", format_date(n.modified)));
                 }
                 if let Some((_, r)) = loc.and_then(|l| l.get(path)) {
-                    ui.label(crate::loc::hover_line(r));
+                    ui.label(crate::ui::format::hover_line(r));
                 }
             });
         }

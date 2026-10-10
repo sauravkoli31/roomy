@@ -2,13 +2,14 @@ use std::collections::HashMap;
 
 use eframe::egui::{vec2, Painter, Pos2, Rect, Stroke, StrokeKind};
 
-use crate::loc::{LocResult, RepoKind};
+use crate::backend::loc::{LocResult, RepoKind};
 
 pub mod list;
+pub mod path_list;
 pub mod repos;
-pub mod stats;
 pub mod sunburst;
 pub mod treemap;
+pub mod types;
 
 /// What the user did inside a view. Paths are relative to the node the view displays.
 #[derive(Default)]
@@ -52,10 +53,10 @@ pub fn badge_label(kind: RepoKind) -> &'static str {
 
 /// Small outlined pill after a repo's name; returns its rect.
 pub fn badge(painter: &Painter, left: Pos2, y: f32, kind: RepoKind) -> Rect {
-    let galley = painter.layout_no_wrap(badge_label(kind).to_owned(), crate::theme::medium(10.0), crate::theme::TEXT_3);
+    let galley = painter.layout_no_wrap(badge_label(kind).to_owned(), crate::ui::theme::medium(10.0), crate::ui::theme::TEXT_3);
     let rect = Rect::from_min_size(Pos2::new(left.x, y - 8.0), vec2(galley.size().x + 10.0, 16.0));
-    painter.rect(rect, 4, crate::theme::FIELD, Stroke::new(1.0, crate::theme::LINE_STRONG), StrokeKind::Inside);
-    painter.galley(rect.center() - galley.size() / 2.0, galley, crate::theme::TEXT_3);
+    painter.rect(rect, 4, crate::ui::theme::FIELD, Stroke::new(1.0, crate::ui::theme::LINE_STRONG), StrokeKind::Inside);
+    painter.galley(rect.center() - galley.size() / 2.0, galley, crate::ui::theme::TEXT_3);
     rect
 }
 

@@ -66,10 +66,10 @@ pub fn install(ctx: &egui::Context) {
     let add = |fonts: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
         fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(bytes)));
     };
-    add(&mut fonts, "geist", include_bytes!("../assets/fonts/Geist-Regular.ttf"));
-    add(&mut fonts, "geist-medium", include_bytes!("../assets/fonts/Geist-Medium.ttf"));
-    add(&mut fonts, "geist-semibold", include_bytes!("../assets/fonts/Geist-SemiBold.ttf"));
-    add(&mut fonts, "geist-mono", include_bytes!("../assets/fonts/GeistMono-Regular.ttf"));
+    add(&mut fonts, "geist", include_bytes!("../../assets/fonts/Geist-Regular.ttf"));
+    add(&mut fonts, "geist-medium", include_bytes!("../../assets/fonts/Geist-Medium.ttf"));
+    add(&mut fonts, "geist-semibold", include_bytes!("../../assets/fonts/Geist-SemiBold.ttf"));
+    add(&mut fonts, "geist-mono", include_bytes!("../../assets/fonts/GeistMono-Regular.ttf"));
 
     // Keep egui's bundled fonts as fallbacks for symbols Geist lacks.
     let fallbacks: Vec<String> = fonts.families[&FontFamily::Proportional].clone();
