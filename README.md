@@ -29,6 +29,23 @@ cargo run --release -- ~/Downloads   # start scanning a folder right away
 
 On macOS, give the app (or your terminal) **Full Disk Access** to scan protected folders. Items that can't be read are counted and shown in the footer.
 
+## Building a Debian package
+
+Requires Docker. Build packages for both amd64 and arm64, or for one of them:
+
+```sh
+scripts/build-deb.sh          # both
+scripts/build-deb.sh amd64    # or arm64
+```
+
+The packages are written to `dist/`. Install one with:
+
+```sh
+sudo apt install ./dist/folder-size_<version>_<arch>.deb
+```
+
+Building for an architecture other than your machine's runs under emulation and takes longer.
+
 ## Fonts
 
 The Geist and Geist Mono fonts in `assets/fonts` are by Vercel and licensed under the SIL Open Font License (see `assets/fonts/OFL.txt`).
