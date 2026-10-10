@@ -123,30 +123,38 @@ impl App {
     fn search_field(&mut self, ui: &mut Ui) {
         let enabled = self.s().is_some();
         let folder = self.node(self.nav()).map(|n| display_name(n, self.root_path(), self.nav().is_empty())).unwrap_or_default();
+        // Slim while idle, roomier while typing; eased so the tabs slide instead of jumping.
+        let active = ui.memory(|m| m.has_focus(search_id())) || !self.search.is_empty();
+        let width = ui.ctx().animate_value_with_time(search_id().with("width"), if active { 200.0 } else { 140.0 }, 0.15);
+        let border = if active { theme::LINE_STRONG } else { Color32::from_rgb(0x38, 0x38, 0x3B) };
+        // Same fill, border, height and radius as the view tabs beside it.
         egui::Frame::new()
             .fill(theme::FIELD)
-            .stroke(Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x3B)))
+            .stroke(Stroke::new(1.0, border))
             .corner_radius(7)
             .inner_margin(Margin::symmetric(8, 3))
             .show(ui, |ui| {
-                ui.set_width(170.0);
-                // The theme's 26 pt minimum row height would make the field taller than the tabs.
+                // One 18 pt row: left to right even though the toolbar lays out from the right (so the
+                // icon leads), and no taller than the tabs despite the theme's 26 pt minimum control height.
                 ui.spacing_mut().interact_size.y = 18.0;
-                ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(vec2(width - 18.0, 18.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_height(18.0);
                     ui.spacing_mut().item_spacing.x = 6.0;
                     let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                     theme::draw_icon(ui.painter(), r, Icon::Search, theme::TEXT_4);
-                    let hint = if enabled { format!("Find in {folder}") } else { "Find".to_owned() };
-                    ui.add_enabled(
+                    let edit = ui.add_enabled(
                         enabled,
                         egui::TextEdit::singleline(&mut self.search)
                             .id(search_id())
-                            .hint_text(hint)
+                            .hint_text("Search")
                             .font(theme::regular(12.0))
                             .margin(Margin::symmetric(0, 1))
                             .frame(false)
                             .desired_width(f32::INFINITY),
                     );
+                    if enabled {
+                        edit.on_hover_text(format!("Search in {folder}  ⌘F"));
+                    }
                 });
             });
     }
