@@ -52,9 +52,9 @@ impl App {
     }
 
     fn breadcrumbs(&mut self, ui: &mut Ui) {
-        let sep = |ui: &mut Ui| ui.label(RichText::new("/").color(Color32::from_rgb(0x5E, 0x5E, 0x64)));
+        let sep = |ui: &mut Ui| ui.label(RichText::new("/").font(theme::medium(12.5)).color(Color32::from_rgb(0x5E, 0x5E, 0x64)));
         if self.s().is_none() {
-            ui.label(RichText::new("Folder Size").font(theme::semibold(13.0)).color(theme::TEXT));
+            ui.label(RichText::new("Folder Size").font(theme::semibold(12.5)).color(theme::TEXT));
             return;
         }
         // Folders above the scanned root are context only.
@@ -70,7 +70,7 @@ impl App {
                 crumbs.push((display_name(n, self.root_path(), depth == 0), Some(depth)));
             }
         }
-        let font = theme::medium(13.0);
+        let font = theme::medium(12.5);
         let measure = |ui: &Ui, text: &str| ui.painter().layout_no_wrap(text.to_owned(), font.clone(), theme::TEXT).size().x;
         let spacing = ui.spacing().item_spacing.x;
         let sep_w = measure(ui, "/") + 2.0 * spacing;
@@ -126,18 +126,26 @@ impl App {
         egui::Frame::new()
             .fill(theme::FIELD)
             .stroke(Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x3B)))
-            .corner_radius(8)
-            .inner_margin(Margin::symmetric(8, 5))
+            .corner_radius(7)
+            .inner_margin(Margin::symmetric(8, 3))
             .show(ui, |ui| {
-                ui.set_width(190.0);
+                ui.set_width(170.0);
+                // The theme's 26 pt minimum row height would make the field taller than the tabs.
+                ui.spacing_mut().interact_size.y = 18.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    let (r, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                    let (r, _) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                     theme::draw_icon(ui.painter(), r, Icon::Search, theme::TEXT_4);
                     let hint = if enabled { format!("Find in {folder}") } else { "Find".to_owned() };
                     ui.add_enabled(
                         enabled,
-                        egui::TextEdit::singleline(&mut self.search).id(search_id()).hint_text(hint).frame(false).desired_width(f32::INFINITY),
+                        egui::TextEdit::singleline(&mut self.search)
+                            .id(search_id())
+                            .hint_text(hint)
+                            .font(theme::regular(12.0))
+                            .margin(Margin::symmetric(0, 1))
+                            .frame(false)
+                            .desired_width(f32::INFINITY),
                     );
                 });
             });

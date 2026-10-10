@@ -713,7 +713,8 @@ impl eframe::App for App {
         }
 
         egui::TopBottomPanel::top("toolbar")
-            .exact_height(48.0)
+            // Matches the macOS title bar so every control shares the traffic lights' centre line.
+            .exact_height(32.0)
             .frame(theme::frame(theme::BAR, Margin::symmetric(14, 0)))
             .show(ctx, |ui| self.toolbar(ui));
 

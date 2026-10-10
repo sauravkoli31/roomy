@@ -195,14 +195,14 @@ pub fn glow_progress(ui: &mut Ui, rect: Rect, fraction: Option<f32>, time: f64) 
 
 /// Segmented control. Returns the newly picked index, if any.
 pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
-    let font = medium(12.5);
+    let font = medium(12.0);
     let widths: Vec<f32> = labels
         .iter()
-        .map(|l| ui.painter().layout_no_wrap((*l).to_owned(), font.clone(), TEXT).size().x + 24.0)
+        .map(|l| ui.painter().layout_no_wrap((*l).to_owned(), font.clone(), TEXT).size().x + 20.0)
         .collect();
     let total = widths.iter().sum::<f32>() + 4.0 + 2.0 * (labels.len() as f32 - 1.0);
-    let (outer, _) = ui.allocate_exact_size(vec2(total, 30.0), Sense::hover());
-    ui.painter().rect(outer, 8, FIELD, Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x3B)), StrokeKind::Inside);
+    let (outer, _) = ui.allocate_exact_size(vec2(total, 24.0), Sense::hover());
+    ui.painter().rect(outer, 7, FIELD, Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x3B)), StrokeKind::Inside);
     let mut x = outer.min.x + 2.0;
     let mut picked = None;
     for (i, (label, w)) in labels.iter().zip(&widths).enumerate() {
@@ -210,9 +210,9 @@ pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize>
         let resp = ui.interact(r, ui.id().with(("seg", i)), Sense::click());
         let on = i == selected;
         if on {
-            ui.painter().rect_filled(r, 6, RAISED);
+            ui.painter().rect_filled(r, 5, RAISED);
         } else if resp.hovered() {
-            ui.painter().rect_filled(r, 6, Color32::from_rgb(0x2A, 0x2A, 0x2D));
+            ui.painter().rect_filled(r, 5, Color32::from_rgb(0x2A, 0x2A, 0x2D));
         }
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font.clone(), if on { Color32::WHITE } else { TEXT_2 });
         if resp.clicked() {
@@ -225,12 +225,12 @@ pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize>
 
 /// Flat icon button (toolbar back/forward etc.).
 pub fn icon_button(ui: &mut Ui, icon: Icon, enabled: bool, tooltip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(30.0, 28.0), if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
     if enabled && resp.hovered() {
         ui.painter().rect_filled(rect, 6, CONTROL);
     }
     let color = if enabled { TEXT_2 } else { Color32::from_rgb(0x5E, 0x5E, 0x64) };
-    draw_icon(ui.painter(), Rect::from_center_size(rect.center(), vec2(16.0, 16.0)), icon, color);
+    draw_icon(ui.painter(), Rect::from_center_size(rect.center(), vec2(14.0, 14.0)), icon, color);
     resp.on_hover_text(tooltip)
 }
 
