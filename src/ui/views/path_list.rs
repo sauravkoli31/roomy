@@ -16,11 +16,12 @@ pub fn show_path_list(ui: &mut Ui, node: &Node, title: &str, items: &[(Vec<usize
         return;
     }
     let max = items.first().map(|f| f.1).unwrap_or(1).max(1);
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    ScrollArea::vertical().auto_shrink(false).show_rows(ui, 26.0, items.len(), |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for (i, (path, bytes)) in items.iter().enumerate() {
-            let Some(n) = node.get(path) else { continue };
+        for i in range {
+            let (path, bytes) = &items[i];
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+            let Some(n) = node.get(path) else { continue };
             let p = ui.painter_at(r);
             let v = ui.visuals();
             if selected == Some(path.as_slice()) {
@@ -32,7 +33,8 @@ pub fn show_path_list(ui: &mut Ui, node: &Node, title: &str, items: &[(Vec<usize
             }
             let bar = Rect::from_min_size(pos2(r.max.x - 300.0, r.min.y + 9.0), vec2(120.0 * (*bytes as f64 / max as f64) as f32, 8.0));
             p.rect_filled(bar, 2, Category::of(&n.name, n.is_dir).color());
-            let full: Vec<&str> = (1..=path.len()).filter_map(|k| node.get(&path[..k])).map(|n| n.name.as_str()).collect();
+            let mut cur = node;
+            let full: Vec<&str> = path.iter().filter_map(|&k| { cur = cur.children.get(k)?; Some(cur.name.as_str()) }).collect();
             let clip = Rect::from_min_max(pos2(r.min.x + 10.0, r.min.y), pos2(r.max.x - 310.0, r.max.y));
             let (parent, name) = full.split_at(full.len() - 1);
             let prefix = if parent.is_empty() { String::new() } else { format!("{}/", parent.join("/")) };
