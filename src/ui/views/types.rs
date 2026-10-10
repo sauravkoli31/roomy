@@ -5,13 +5,14 @@ use crate::backend::analysis::type_files::TypeFilter;
 use crate::backend::filetype::Category;
 use crate::ui::colors::CategoryColor;
 use crate::ui::format::{format_count, format_files, format_size};
+use crate::ui::theme;
 
 /// The breakdown by type; returns the category or extension that was clicked.
 pub fn show_types(ui: &mut Ui, stats: &Stats) -> Option<TypeFilter> {
     let mut clicked = None;
     let total = stats.total.max(1);
     ui.add_space(6.0);
-    ui.heading("By category");
+    theme::section_label(ui, "By category");
     ui.add_space(4.0);
 
     // One stacked bar for the whole folder.
@@ -41,8 +42,13 @@ pub fn show_types(ui: &mut Ui, stats: &Stats) -> Option<TypeFilter> {
 
     ui.add_space(8.0);
     ui.columns(2, |cols| {
-        cols[0].heading("Categories");
+        theme::section_label(&mut cols[0], "Categories");
+        cols[0].add_space(4.0);
         Grid::new("cats").striped(true).num_columns(4).spacing([12.0, 6.0]).show(&mut cols[0], |ui| {
+            for title in ["Category", "Size", "Share", "Files"] {
+                ui.label(RichText::new(title).font(theme::semibold(12.0)).color(theme::TEXT_3));
+            }
+            ui.end_row();
             for (cat, bytes, files) in &stats.categories {
                 // The highlight is added first so that it sits behind the row's text.
                 let highlight = ui.painter().add(Shape::Noop);
@@ -68,7 +74,13 @@ pub fn show_types(ui: &mut Ui, stats: &Stats) -> Option<TypeFilter> {
             }
         });
 
-        cols[1].heading("Extensions");
+        theme::section_label(&mut cols[1], "Extensions");
+        cols[1].add_space(4.0);
+        let (h, _) = cols[1].allocate_exact_size(vec2(cols[1].available_width(), 20.0), Sense::hover());
+        let p = cols[1].painter();
+        p.text(pos2(h.min.x, h.center().y), Align2::LEFT_CENTER, "Extension", theme::semibold(12.0), theme::TEXT_3);
+        p.text(pos2(h.max.x - 100.0, h.center().y), Align2::RIGHT_CENTER, "Size", theme::semibold(12.0), theme::TEXT_3);
+        p.text(pos2(h.max.x, h.center().y), Align2::RIGHT_CENTER, "Files", theme::semibold(12.0), theme::TEXT_3);
         ScrollArea::vertical().id_salt("exts").show(&mut cols[1], |ui| {
             let max = stats.extensions.first().map(|e| e.1).unwrap_or(1).max(1);
             for (ext, bytes, files) in stats.extensions.iter().take(300) {
