@@ -100,6 +100,44 @@ fn cancelled() -> io::Error {
 /// Count source lines in the repo at `dir`, skipping ignored and hidden files and the `nested` repos.
 pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> {
     std::fs::read_dir(dir)?; // surfaces "missing" and "permission denied" up front
+    let files = match git_files(dir, nested) {
+        Some(files) => files,
+        None => walk_files(dir, nested, cancel)?,
+    };
+    count_files(&files, cancel)
+}
+
+/// Tracked files plus untracked files git doesn't ignore, straight from git. Tracked files count
+/// even when a `.gitignore` pattern matches them (e.g. a venv's `*`). `None` when git is missing
+/// or `dir` is not a work tree.
+fn git_files(dir: &Path, nested: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let files = out
+        .stdout
+        .split(|&b| b == 0)
+        .filter(|rel| !rel.is_empty() && !rel.ends_with(b"/"))
+        .map(|rel| dir.join(String::from_utf8_lossy(rel).as_ref()))
+        .filter(|p| {
+            // Same rules as the walker: no hidden paths, nothing inside a nested repo.
+            let rel = p.strip_prefix(dir).unwrap_or(p);
+            !rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+                && !nested.iter().any(|n| p.starts_with(n))
+        })
+        .collect();
+    Some(files)
+}
+
+/// Fallback when git can't answer: walk the folder honouring ignore files.
+fn walk_files(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Result<Vec<PathBuf>> {
     let skip: Vec<PathBuf> = nested.to_vec();
     let walker = ignore::WalkBuilder::new(dir)
         .hidden(true)
@@ -122,7 +160,10 @@ pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Re
             files.push(entry.into_path());
         }
     }
+    Ok(files)
+}
 
+fn count_files(files: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> {
     let config = tokei::Config::default();
     let per_file: Vec<(&'static str, Counts)> = pool().install(|| {
         files
@@ -398,5 +439,22 @@ mod tests {
         assert_eq!(footer_text(1, 1, 50, true).as_deref(), Some("1 repo · 50 lines of code"));
         assert_eq!(footer_text(0, 0, 0, true), None);
         assert_eq!(language_color("Rust"), language_color("Rust"));
+    }
+    #[test]
+    fn tracked_files_count_even_when_gitignore_matches_them() {
+        // A venv-style `.gitignore` of `*` with force-added files: git still tracks them.
+        let d = fixture("tracked");
+        std::fs::remove_dir_all(d.join(".git")).unwrap();
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&d).args(args).output();
+        if git(&["init", "-q"]).is_err() {
+            eprintln!("git not installed; skipping");
+            return;
+        }
+        write(&d, ".gitignore", b"*\n");
+        write(&d, "app.py", b"x = 1\n");
+        write(&d, "scratch.py", b"y = 2\n");
+        assert!(git(&["add", "-f", "app.py"]).unwrap().status.success());
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        assert_eq!(s.total.files, 1, "tracked app.py counts, ignored scratch.py does not: {s:?}");
     }
 }

@@ -101,7 +101,7 @@ pub fn show(
             );
             let repo = loc.and_then(|l| l.get(&row.path));
             if let Some((kind, result)) = repo {
-                if name_rect.max.x + 60.0 < name_right {
+                if name_rect.max.x + 46.0 < name_right {
                     super::badge(&painter, pos2(name_rect.max.x + 6.0, 0.0), rect.center().y, kind);
                 }
                 if let LocResult::Failed(reason) = result {

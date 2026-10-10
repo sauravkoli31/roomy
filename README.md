@@ -13,8 +13,10 @@ A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with [egu
   - **Outline**: TreeSize-style expandable outline with size, % of parent, file count and modified date
   - **File types**: breakdown by category and by extension
   - **Largest files**: the 200 biggest files in the current folder
+  - **Repos**: every git repository in the scan with its lines of code and top languages
 - "Graphite" interface: bundled Geist fonts, unified toolbar with back/forward and a clickable path, a sidebar with your disks, common folders and recent scans, and a details panel for the selected item
 - Search (⌘F) for files and folders below the current folder
+- Git repos are detected automatically after a scan; lines of code (via tokei, counting the files git tracks or doesn't ignore) are counted in the background and shown in the Outline, the details panel, hover cards and a Repos view
 - The footer shows scan totals and scan speed (files/s and bytes/s), live while a scan is running
 - Shortcuts: ⌘[ / ⌘] back and forward, ⌘↑ or Backspace go up, ⌘R rescan, Esc clear search
 
