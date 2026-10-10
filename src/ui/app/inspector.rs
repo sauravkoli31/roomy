@@ -1,14 +1,29 @@
+use std::collections::HashMap;
+
 use eframe::egui::{self, pos2, vec2, Align, Align2, Layout, Rect, RichText, Sense, Ui};
 
 use super::{display_name, tilde, App};
+use crate::backend::analysis::stats::Stats;
+use crate::backend::filetype::Category;
 use crate::backend::loc;
 use crate::backend::platform::{reveal, reveal_label};
-use crate::ui::colors::language_color;
+use crate::ui::colors::{language_color, CategoryColor};
 use crate::ui::format::{format_count, format_date_long, format_size, kind_label, lines_of_code};
 use crate::ui::theme;
 use crate::ui::views::LocView;
 
 impl App {
+    /// Compute the inspected folder's category sizes in the background, once per folder.
+    fn request_type_breakdown(&mut self, target: &[usize]) {
+        if self.insp_types.as_ref().is_some_and(|(p, _)| p == target) {
+            self.insp_jobs.clear();
+        } else if !self.insp_jobs.requested(&target.to_vec()) {
+            let Some(root) = self.s().map(|s| s.root.clone()) else { return };
+            let path = target.to_vec();
+            self.insp_jobs.request(target.to_vec(), move || root.get(&path).map(|cur| Stats::compute(cur).categories.into_iter().map(|(c, b, _)| (c, b)).collect()));
+        }
+    }
+
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
         let target = self.selected().map(<[usize]>::to_vec).filter(|p| self.node(p).is_some()).unwrap_or_else(|| self.nav().to_vec());
         let Some(n) = self.node(&target) else { return };
@@ -23,7 +38,7 @@ impl App {
         theme::section_label(ui, if is_current { "Current folder" } else { "Selected" });
         let name = display_name(n, self.root_path(), target.is_empty());
         ui.add(egui::Label::new(RichText::new(name).font(theme::semibold(18.0)).color(theme::TEXT)).wrap());
-        ui.add(egui::Label::new(RichText::new(tilde(&path)).font(theme::mono(12.0)).color(theme::TEXT_3)).wrap());
+        ui.add(egui::Label::new(RichText::new(tilde(&path)).font(theme::mono(12.0)).color(theme::TEXT_3)).wrap().selectable(true));
         ui.add_space(12.0);
 
         ui.horizontal_wrapped(|ui| {
@@ -63,11 +78,32 @@ impl App {
             ui.painter().with_clip_rect(cell.shrink(4.0)).text(cell.min + vec2(10.0, 27.0), Align2::LEFT_TOP, value, font, theme::TEXT);
         }
 
+        let loc_state = self.s().and_then(|s| s.loc.as_ref());
+        let inside_repo = loc_state.is_some_and(|s| (0..target.len()).any(|k| s.kinds.contains_key(&target[..k])));
+        let below = if repo.is_none() && !inside_repo && n.is_dir { loc_state.and_then(|s| repos_below(&s.results, &target)) } else { None };
         if let Some((_, result)) = repo {
             ui.add_space(18.0);
             theme::section_label(ui, "Code");
             ui.add_space(4.0);
             code_section(ui, result);
+        } else if let Some(below) = below {
+            ui.add_space(18.0);
+            theme::section_label(ui, "Code");
+            ui.add_space(4.0);
+            match below.lines {
+                Some(lines) => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("{} lines", format_count(lines))).font(theme::semibold(16.0)).color(theme::TEXT));
+                        ui.label(RichText::new(repos_phrase(below.repos)).color(theme::TEXT_3));
+                    });
+                }
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Spinner::new().size(12.0).color(theme::TEXT_3));
+                        ui.label(RichText::new("Counting lines of code…").color(theme::TEXT_3));
+                    });
+                }
+            }
         } else if let Some(lines) = lines {
             ui.add_space(18.0);
             theme::section_label(ui, "Code");
@@ -92,6 +128,18 @@ impl App {
                 theme::meter(ui.painter(), track, child.size as f32 / max as f32, theme::PALETTE[i % theme::PALETTE.len()]);
                 if resp.clicked() {
                     select = Some([target.as_slice(), &[i]].concat());
+                }
+            }
+        }
+
+        if n.is_dir && n.size > 0 {
+            self.request_type_breakdown(&target);
+            if let Some((p, cats)) = &self.insp_types {
+                if *p == target && !cats.is_empty() {
+                    ui.add_space(18.0);
+                    theme::section_label(ui, "By type");
+                    ui.add_space(4.0);
+                    type_section(ui, cats);
                 }
             }
         }
@@ -168,5 +216,113 @@ fn code_section(ui: &mut Ui, result: &loc::LocResult) {
                 });
             }
         }
+    }
+}
+
+// ── Details panel: file types ─────────────────────────────────────────────
+
+/// Number of categories named in the legend.
+const LEGEND_ROWS: usize = 3;
+
+/// The largest `LEGEND_ROWS` categories, skipping empty ones.
+fn top_categories(cats: &[(Category, u64)]) -> Vec<(Category, u64)> {
+    let mut v: Vec<_> = cats.iter().copied().filter(|c| c.1 > 0).collect();
+    v.sort_by(|a, b| b.1.cmp(&a.1));
+    v.truncate(LEGEND_ROWS);
+    v
+}
+
+fn type_section(ui: &mut Ui, cats: &[(Category, u64)]) {
+    let total: u64 = cats.iter().map(|c| c.1).sum::<u64>().max(1);
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
+    ui.painter().rect_filled(bar, 4, theme::RAISED);
+    let mut sorted = cats.to_vec();
+    sorted.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut x = bar.min.x;
+    for (c, bytes) in &sorted {
+        let w = bar.width() * *bytes as f32 / total as f32;
+        ui.painter().rect_filled(Rect::from_min_size(pos2(x, bar.min.y), vec2(w, bar.height())), 0, c.color());
+        x += w;
+    }
+    ui.add_space(6.0);
+    for (c, bytes) in top_categories(cats) {
+        ui.horizontal(|ui| {
+            let (sw, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+            ui.painter().rect_filled(sw, 2, c.color());
+            ui.label(RichText::new(c.label()).color(theme::TEXT));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(format_size(bytes)).font(theme::mono(12.0)).color(theme::TEXT_2));
+            });
+        });
+    }
+}
+
+// ── Details panel: code beneath a folder ──────────────────────────────────
+
+#[derive(Debug, PartialEq)]
+struct ReposBelow {
+    /// None while any of the repos is still being counted.
+    lines: Option<u64>,
+    repos: usize,
+}
+
+/// Lines and repo count of the repos at or below `target`. A repo's count covers only its own files
+/// (nested repos are counted separately), so the totals add up without double counting. Failed repos
+/// count as zero lines but still as repos.
+fn repos_below(results: &HashMap<Vec<usize>, loc::LocResult>, target: &[usize]) -> Option<ReposBelow> {
+    let mut found = ReposBelow { lines: Some(0), repos: 0 };
+    for (_, r) in results.iter().filter(|(p, _)| p.starts_with(target)) {
+        found.repos += 1;
+        match (r, found.lines) {
+            (loc::LocResult::Pending, _) => found.lines = None,
+            (loc::LocResult::Counted(s), Some(n)) => found.lines = Some(n + s.total.code),
+            _ => {}
+        }
+    }
+    (found.repos > 0).then_some(found)
+}
+
+fn repos_phrase(n: usize) -> String {
+    format!("in {} {}", format_count(n as u64), if n == 1 { "repo" } else { "repos" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counted(code: u64) -> loc::LocResult {
+        let mut s = loc::RepoStats::default();
+        s.total.code = code;
+        loc::LocResult::Counted(s)
+    }
+
+    #[test]
+    fn repo_lines_sum_at_and_below_the_folder() {
+        let results = HashMap::from([(vec![1, 0], counted(100)), (vec![1, 2], counted(50)), (vec![1, 2, 4], counted(7)), (vec![3], counted(999))]);
+        assert_eq!(repos_below(&results, &[1]), Some(ReposBelow { lines: Some(157), repos: 3 }));
+        assert_eq!(repos_below(&results, &[1, 2]), Some(ReposBelow { lines: Some(57), repos: 2 }));
+        assert_eq!(repos_below(&results, &[5]), None);
+        assert_eq!(repos_below(&results, &[]).map(|r| r.repos), Some(4));
+    }
+
+    #[test]
+    fn pending_repo_hides_the_total_and_failed_adds_nothing() {
+        let results = HashMap::from([(vec![0], counted(10)), (vec![1], loc::LocResult::Pending)]);
+        assert_eq!(repos_below(&results, &[]), Some(ReposBelow { lines: None, repos: 2 }));
+        let results = HashMap::from([(vec![0], counted(10)), (vec![1], loc::LocResult::Failed("x".into()))]);
+        assert_eq!(repos_below(&results, &[]), Some(ReposBelow { lines: Some(10), repos: 2 }));
+    }
+
+    #[test]
+    fn repos_phrase_pluralises() {
+        assert_eq!(repos_phrase(1), "in 1 repo");
+        assert_eq!(repos_phrase(1200), "in 1,200 repos");
+    }
+
+    #[test]
+    fn legend_keeps_the_three_largest_non_empty() {
+        let cats = [(Category::Image, 5), (Category::Code, 40), (Category::Video, 0), (Category::Other, 20), (Category::Audio, 10)];
+        assert_eq!(top_categories(&cats), vec![(Category::Code, 40), (Category::Other, 20), (Category::Audio, 10)]);
+        assert_eq!(top_categories(&[]), vec![]);
     }
 }

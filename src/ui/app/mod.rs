@@ -8,6 +8,7 @@ use eframe::egui::{self, Key, Margin, Modifiers, RichText, Ui};
 
 use crate::backend::analysis::search::{self, MAX_RESULTS};
 use crate::backend::analysis::stats::Stats;
+use crate::backend::filetype::Category;
 use crate::backend::analysis::type_files::{files_of_type, TypeFilter, TypeFiles};
 use crate::backend::loc;
 use crate::backend::model::Node;
@@ -69,6 +70,9 @@ struct ActiveScan {
     anim: ScanAnim,
     last_frame: Instant,
 }
+
+/// (category, bytes), largest first.
+type CategorySizes = Vec<(Category, u64)>;
 
 struct Summary {
     elapsed: Duration,
@@ -159,6 +163,9 @@ pub struct App {
     hovered: Option<Vec<usize>>,
     stats: Option<(Vec<usize>, Stats)>,
     stats_jobs: Jobs<Vec<usize>, Option<Stats>>,
+    /// File categories (category, bytes) of the item in the details panel.
+    insp_types: Option<(Vec<usize>, CategorySizes)>,
+    insp_jobs: Jobs<Vec<usize>, Option<CategorySizes>>,
     search: String,
     /// The trimmed query and when it last changed, for the search debounce.
     query_changed: (String, Instant),
@@ -192,6 +199,8 @@ impl App {
             hovered: None,
             stats: None,
             stats_jobs: Jobs::new(cc.egui_ctx.clone()),
+            insp_types: None,
+            insp_jobs: Jobs::new(cc.egui_ctx.clone()),
             search: String::new(),
             query_changed: (String::new(), Instant::now()),
             search_results: None,
@@ -262,6 +271,8 @@ impl App {
         self.hovered = None;
         self.stats = None;
         self.stats_jobs.clear();
+        self.insp_types = None;
+        self.insp_jobs.clear();
         self.search_results = None;
         self.search_jobs.clear();
         self.type_files = None;
@@ -373,6 +384,9 @@ impl App {
     fn poll_jobs(&mut self) {
         if let Some((nav, Some(stats))) = self.stats_jobs.poll() {
             self.stats = Some((nav, stats));
+        }
+        if let Some((path, Some(cats))) = self.insp_jobs.poll() {
+            self.insp_types = Some((path, cats));
         }
         if let Some(((nav, query), Some(results))) = self.search_jobs.poll() {
             self.search_results = Some((nav, query, results));
