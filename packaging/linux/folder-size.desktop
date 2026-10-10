@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Folder Size
+GenericName=Disk Usage Analyzer
+Comment=See what is taking up space on your disks
+Exec=folder-size %f
+Icon=folder-size
+Terminal=false
+Categories=System;Utility;Filesystem;
+MimeType=inode/directory;
+Keywords=disk;usage;space;storage;size;
+StartupWMClass=folder-size

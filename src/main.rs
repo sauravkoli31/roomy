@@ -5,6 +5,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Folder Size")
+            // Linux: the Wayland app_id / X11 WM_CLASS, matching the .desktop file's name.
+            .with_app_id("folder-size")
             .with_inner_size([1320.0, 860.0])
             .with_min_inner_size([1000.0, 600.0])
             .with_drag_and_drop(true)

@@ -20,3 +20,24 @@ sysinfo = "0.32"
 [profile.release]
 opt-level = 3
 lto = "thin"
+
+[package.metadata.deb]
+maintainer = "Saurav Koli <9056652+sauravkoli31@users.noreply.github.com>"
+copyright = "Copyright Saurav Koli"
+section = "utils"
+priority = "optional"
+extended-description = "A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with egui."
+# eframe/winit/glutin load the windowing and GL libraries with dlopen at runtime,
+# so dpkg-shlibdeps ($auto) cannot see them; list them explicitly.
+depends = "$auto, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxrandr2, libxi6, libwayland-client0, libwayland-cursor0, libwayland-egl1"
+recommends = "xdg-desktop-portal, xdg-utils"
+assets = [
+    ["target/release/folder-size", "usr/bin/", "755"],
+    ["packaging/linux/folder-size.desktop", "usr/share/applications/", "644"],
+    ["assets/icons/folder-size.svg", "usr/share/icons/hicolor/scalable/apps/folder-size.svg", "644"],
+    ["assets/icons/hicolor/48x48/apps/folder-size.png", "usr/share/icons/hicolor/48x48/apps/folder-size.png", "644"],
+    ["assets/icons/hicolor/64x64/apps/folder-size.png", "usr/share/icons/hicolor/64x64/apps/folder-size.png", "644"],
+    ["assets/icons/hicolor/128x128/apps/folder-size.png", "usr/share/icons/hicolor/128x128/apps/folder-size.png", "644"],
+    ["assets/icons/hicolor/256x256/apps/folder-size.png", "usr/share/icons/hicolor/256x256/apps/folder-size.png", "644"],
+    ["README.md", "usr/share/doc/folder-size/README.md", "644"],
+]
