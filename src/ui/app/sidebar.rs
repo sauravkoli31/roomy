@@ -1,7 +1,8 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, Sense, Stroke, Ui};
 
+use super::nav::{resolve_in_tree, resolve_lexical};
 use super::App;
 use crate::backend::platform::Volume;
 use crate::ui::format::format_size;
@@ -19,7 +20,7 @@ impl App {
             }
         }
         for (icon, name, path) in &self.places {
-            if sidebar_row(ui, *icon, name, None, false).clicked() {
+            if sidebar_row(ui, *icon, name, None, self.is_viewing(path)).clicked() {
                 scan_target = Some(path.clone());
             }
         }
@@ -29,7 +30,7 @@ impl App {
             ui.add_space(2.0);
             for (path, size) in &self.recent {
                 let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-                let active = self.root.is_some() && *path == self.root_path;
+                let active = self.is_viewing(path);
                 let resp = sidebar_row(ui, Icon::Folder, &name, Some(&format_size(*size)), active).on_hover_text(path.display().to_string());
                 if resp.clicked() && !active {
                     scan_target = Some(path.clone());
@@ -52,7 +53,27 @@ impl App {
         });
 
         if let Some(target) = scan_target {
-            self.start_scan(target, ui.ctx());
+            self.open_location(target, ui.ctx());
+        }
+    }
+
+    /// Show `path` from the finished scan when it lies inside it, otherwise scan it.
+    fn open_location(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let resolved = match (&self.root, &self.scan) {
+            (Some(root), None) => resolve_in_tree(root, &self.root_path, &path),
+            _ => None,
+        };
+        match resolved {
+            Some(index_path) => self.navigate(index_path),
+            None => self.start_scan(path, ctx),
+        }
+    }
+
+    /// Whether the folder currently shown is exactly `path`.
+    fn is_viewing(&self, path: &Path) -> bool {
+        match (&self.root, &self.scan) {
+            (Some(root), None) => resolve_lexical(root, &self.root_path, path).is_some_and(|p| p == self.nav),
+            _ => false,
         }
     }
 }
