@@ -98,7 +98,7 @@ pub fn show_types(ui: &mut Ui, stats: &Stats) -> Option<TypeFilter> {
                 p.text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, if ext.starts_with('(') { ext.clone() } else { format!(".{ext}") }, FontId::monospace(12.0), ui.visuals().strong_text_color());
                 p.rect_filled(bar, 2.0, Category::of(&format!("x.{ext}"), false).color());
                 p.text(pos2(r.max.x - 100.0, r.center().y), Align2::RIGHT_CENTER, format_size(*bytes), FontId::proportional(12.0), ui.visuals().text_color());
-                p.text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, format_files(*files), FontId::proportional(11.0), ui.visuals().weak_text_color());
+                p.text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, format_count(*files), FontId::proportional(11.0), ui.visuals().weak_text_color());
             }
         });
     });

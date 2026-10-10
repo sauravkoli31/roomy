@@ -35,8 +35,23 @@ pub fn elide(parts: &[&str], max_w: f32, measure: &dyn Fn(&str) -> f32, min_tail
                 return Elided { dir: d, name: name.to_string() };
             }
         }
+        // Shorten inside the first folder (keeping a readable start) before giving it up.
+        let tail = join(&parents[n - min_tail..]);
+        let first: Vec<char> = parents[0].chars().collect();
+        for h in (3..first.len().saturating_sub(1)).rev() {
+            let d = format!("{}…/…/{tail}", first[..h].iter().collect::<String>());
+            if fits(&d, name) {
+                return Elided { dir: d, name: name.to_string() };
+            }
+        }
+        // Then shorten the name, still keeping the first folder.
+        let d = format!("{}/…/{tail}", parents[0]);
+        let shrunk = elide_name(name, &|s| fits(&d, s));
+        if shrunk.chars().count() >= 12.min(name.chars().count()) && fits(&d, &shrunk) {
+            return Elided { dir: d, name: shrunk };
+        }
     }
-    // Drop the first folder too.
+    // Last resort: drop the first folder too.
     if n >= 1 {
         for t in (min_tail..=n).rev() {
             let d = format!("…/{}", join(&parents[n - t..]));
@@ -145,5 +160,40 @@ mod tests {
         assert_eq!(e.dir, "");
         assert!(e.name.ends_with(".rs") && e.name.contains('…') && e.name.chars().count() <= 8, "{e:?}");
         assert_eq!(elide(&["ab"], 8.0, &chars, 0).name, "ab");
+    }
+
+    const PACK: &str = "pack-ed610b4f47670b3c435f7fba46ed203509781d6e.pack";
+
+    #[test]
+    fn keeps_first_folder_before_parent() {
+        let parts = ["turing-smart-screen-python", ".git", "objects", "pack", PACK];
+        let e = elide(&parts, 80.0, &chars, 0);
+        assert_eq!((e.dir.as_str(), e.name.as_str()), ("turing-smart-screen-python/…/", PACK));
+    }
+
+    #[test]
+    fn elides_first_folder_before_dropping_it() {
+        let parts = ["turing-smart-screen-python", ".git", "objects", "pack", PACK];
+        let e = elide(&parts, 70.0, &chars, 0);
+        assert!(e.dir.starts_with("turing-sm") && e.dir.contains('…') && e.dir.ends_with("/…/"), "{e:?}");
+        assert_eq!(e.name, PACK);
+        assert!(e.full().chars().count() <= 70, "{e:?}");
+    }
+
+    #[test]
+    fn keeps_project_when_name_must_shrink() {
+        let parts = ["mocku", ".worktrees", "codex-134-per-ref-live-resolution"];
+        let e = elide(&parts, 36.0, &chars, 0);
+        assert!(e.dir.starts_with("mocku/"), "{e:?}");
+        assert!(e.full().chars().count() <= 36, "{e:?}");
+    }
+
+    #[test]
+    fn collision_adds_parent_after_first() {
+        let a = vec!["mocku", ".worktrees", "codex-117", "app"];
+        let b = vec!["mocku", ".worktrees", "codex-118", "app"];
+        let out = elide_all(&[a, b], 22.0, &chars);
+        assert_eq!(out[0].dir, "mocku/…/codex-117/");
+        assert_eq!(out[1].dir, "mocku/…/codex-118/");
     }
 }
