@@ -11,7 +11,7 @@ use crate::backend::analysis::stats::Stats;
 use crate::backend::analysis::type_files::{files_of_type, TypeFilter, TypeFiles};
 use crate::backend::loc;
 use crate::backend::model::Node;
-use crate::backend::platform::{load_volumes, Volume};
+use crate::backend::platform::{self, load_volumes, Volume};
 use crate::backend::scan::{self, Progress, ScanResult};
 use crate::ui::anim::{Kind, Transition};
 use crate::ui::format::{format_count, format_files, format_size};
@@ -136,6 +136,8 @@ impl LocState {
 
 pub struct App {
     volumes: Vec<Volume>,
+    /// Updated volume lists from the mount watcher.
+    volume_rx: mpsc::Receiver<Vec<Volume>>,
     places: Vec<(Icon, &'static str, PathBuf)>,
     recent: Vec<(PathBuf, u64)>,
     root: Option<Arc<Node>>,
@@ -174,8 +176,12 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, initial: Option<PathBuf>) -> Self {
         theme::install(&cc.egui_ctx);
+        let volumes = load_volumes();
+        let ctx = cc.egui_ctx.clone();
+        let volume_rx = platform::watch_volumes(volumes.clone(), move || ctx.request_repaint());
         let mut app = Self {
-            volumes: load_volumes(),
+            volumes,
+            volume_rx,
             places: load_places(),
             recent: Vec::new(),
             root: None,
@@ -600,6 +606,9 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(volumes) = self.volume_rx.try_iter().last() {
+            self.volumes = volumes;
+        }
         self.poll_scan(ctx);
         self.poll_loc();
         self.poll_jobs();

@@ -264,6 +264,8 @@ pub enum Icon {
     Forward,
     Up,
     Disk,
+    External,
+    Network,
     Folder,
     Home,
     Download,
@@ -291,6 +293,18 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Disk => {
             painter.rect_stroke(Rect::from_min_max(p(2.0, 4.0), p(14.0, 12.0)), 2.0 * s, stroke, StrokeKind::Middle);
             painter.circle_filled(p(11.0, 8.0), 0.9 * s, color);
+        }
+        Icon::External => {
+            // Drive body with a connector plug on top.
+            painter.rect_stroke(Rect::from_min_max(p(3.0, 6.0), p(13.0, 14.0)), 2.0 * s, stroke, StrokeKind::Middle);
+            painter.rect_stroke(Rect::from_min_max(p(6.0, 2.5), p(10.0, 6.0)), 0.8 * s, stroke, StrokeKind::Middle);
+            painter.circle_filled(p(10.5, 11.5), 0.9 * s, color);
+        }
+        Icon::Network => {
+            // Globe: outline, equator and one meridian.
+            painter.circle_stroke(p(8.0, 8.0), 6.0 * s, stroke);
+            painter.add(Shape::ellipse_stroke(p(8.0, 8.0), vec2(2.6, 6.0) * s, stroke));
+            line(vec![p(2.0, 8.0), p(14.0, 8.0)]);
         }
         Icon::Folder => {
             painter.add(Shape::closed_line(

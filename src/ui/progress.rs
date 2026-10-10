@@ -135,9 +135,10 @@ impl ScanAnim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::platform::VolumeKind;
 
     fn vol(mount: &str, total: u64, available: u64) -> Volume {
-        Volume { name: "Disk".into(), mount: mount.into(), total, available }
+        Volume { name: "Disk".into(), mount: mount.into(), total, available, kind: VolumeKind::Internal, source: String::new() }
     }
 
     #[test]
