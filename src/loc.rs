@@ -4,11 +4,13 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{mpsc, Arc, OnceLock};
 
+use eframe::egui::{self, Color32};
 use rayon::prelude::*;
 
 use crate::model::Node;
+use crate::util::{format_compact, format_count};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RepoKind {
@@ -151,6 +153,114 @@ pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Re
     Ok(RepoStats { total, languages })
 }
 
+pub struct Job {
+    pub path: Vec<usize>,
+    pub dir: PathBuf,
+    pub nested: Vec<PathBuf>,
+}
+
+pub enum LocMsg {
+    Counted { path: Vec<usize>, result: Result<RepoStats, String> },
+    Finished,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LocResult {
+    Pending,
+    Counted(RepoStats),
+    Failed(String),
+}
+
+fn dir_of(root_dir: &Path, root: &Node, path: &[usize]) -> PathBuf {
+    let mut dir = root_dir.to_path_buf();
+    for k in 1..=path.len() {
+        if let Some(n) = root.get(&path[..k]) {
+            dir.push(&n.name);
+        }
+    }
+    dir
+}
+
+/// One job per repo, smallest repo first so most rows fill in quickly.
+pub fn jobs_for(root_dir: &Path, root: &Node, repos: &[Repo]) -> Vec<Job> {
+    let mut sorted: Vec<&Repo> = repos.iter().collect();
+    sorted.sort_by_key(|r| r.size);
+    sorted
+        .into_iter()
+        .map(|r| Job {
+            path: r.path.clone(),
+            dir: dir_of(root_dir, root, &r.path),
+            nested: r.nested.iter().map(|n| dir_of(root_dir, root, n)).collect(),
+        })
+        .collect()
+}
+
+/// Count `jobs` in order on a background thread. Sends nothing once `cancel` is set.
+pub fn spawn(jobs: Vec<Job>, cancel: Arc<AtomicBool>, ctx: egui::Context) -> mpsc::Receiver<LocMsg> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("loc-coordinator".into())
+        .spawn(move || {
+            for job in jobs {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                let result = count_repo(&job.dir, &job.nested, &cancel).map_err(|e| e.to_string());
+                if cancel.load(Ordering::Relaxed) || tx.send(LocMsg::Counted { path: job.path, result }).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            if !cancel.load(Ordering::Relaxed) {
+                let _ = tx.send(LocMsg::Finished);
+                ctx.request_repaint();
+            }
+        })
+        .expect("spawn loc coordinator");
+    rx
+}
+
+/// Outline / Repos cell: blank for non-repos, `…` pending, `—` failed, else code lines.
+pub fn cell_text(result: Option<&LocResult>) -> String {
+    match result {
+        None => String::new(),
+        Some(LocResult::Pending) => "…".into(),
+        Some(LocResult::Failed(_)) => "—".into(),
+        Some(LocResult::Counted(s)) => format_count(s.total.code),
+    }
+}
+
+pub fn top_languages(stats: &RepoStats, n: usize) -> String {
+    stats.languages.iter().take(n).map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ")
+}
+
+/// Extra line on hover cards for repos.
+pub fn hover_line(result: &LocResult) -> String {
+    match result {
+        LocResult::Pending => "counting lines…".into(),
+        LocResult::Failed(_) => "lines of code unavailable".into(),
+        LocResult::Counted(s) if s.languages.is_empty() => "no source files".into(),
+        LocResult::Counted(s) => format!("{} lines of code · {}", format_count(s.total.code), top_languages(s, 2)),
+    }
+}
+
+pub fn footer_text(done: usize, total: usize, code: u64, finished: bool) -> Option<String> {
+    if total == 0 {
+        return None;
+    }
+    if !finished {
+        return Some(format!("Counting code · {done} / {total} repos"));
+    }
+    let noun = if total == 1 { "repo" } else { "repos" };
+    Some(format!("{total} {noun} · {} lines of code", format_compact(code)))
+}
+
+/// A stable colour per language (FNV-1a hash into the shared palette).
+pub fn language_color(name: &str) -> Color32 {
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0100_0000_01b3));
+    crate::theme::PALETTE[(hash % crate::theme::PALETTE.len() as u64) as usize]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,5 +353,50 @@ mod tests {
     fn missing_folder_is_an_error() {
         let gone = std::env::temp_dir().join("folder-size-loc-does-not-exist");
         assert!(count_repo(&gone, &[], &AtomicBool::new(false)).is_err());
+    }
+    #[test]
+    fn jobs_are_smallest_first_with_resolved_paths() {
+        let root = dir("root", vec![
+            dir("big", vec![dir(".git", vec![]), file("a", 100)]),
+            dir("small", vec![dir(".git", vec![]), file("b", 1)]),
+        ]);
+        let jobs = jobs_for(std::path::Path::new("/scan"), &root, &find_repos(&root));
+        let dirs: Vec<_> = jobs.iter().map(|j| j.dir.clone()).collect();
+        assert_eq!(dirs, vec![std::path::PathBuf::from("/scan/small"), std::path::PathBuf::from("/scan/big")]);
+    }
+
+    #[test]
+    fn worker_streams_results_and_respects_cancel() {
+        let d = fixture("worker");
+        write(&d, "a.rs", b"fn a() {}\n");
+        let job = || Job { path: vec![], dir: d.clone(), nested: vec![] };
+        let ctx = eframe::egui::Context::default();
+
+        let rx = spawn(vec![job()], Arc::new(AtomicBool::new(false)), ctx.clone());
+        let msgs: Vec<_> = rx.iter().collect();
+        assert!(matches!(&msgs[0], LocMsg::Counted { result: Ok(s), .. } if s.total.code == 1));
+        assert!(matches!(msgs[1], LocMsg::Finished));
+
+        let rx = spawn(vec![job()], Arc::new(AtomicBool::new(true)), ctx);
+        assert_eq!(rx.iter().count(), 0, "a cancelled worker sends nothing");
+    }
+
+    #[test]
+    fn display_text() {
+        let counted = LocResult::Counted(RepoStats {
+            total: Counts { files: 3, code: 128_400, comments: 0, blanks: 0 },
+            languages: vec![("Rust".into(), Counts::default()), ("TypeScript".into(), Counts::default())],
+        });
+        assert_eq!(cell_text(None), "");
+        assert_eq!(cell_text(Some(&LocResult::Pending)), "…");
+        assert_eq!(cell_text(Some(&LocResult::Failed("x".into()))), "—");
+        assert_eq!(cell_text(Some(&counted)), "128,400");
+        assert_eq!(hover_line(&counted), "128,400 lines of code · Rust, TypeScript");
+        assert_eq!(hover_line(&LocResult::Pending), "counting lines…");
+        assert_eq!(footer_text(12, 40, 0, false).as_deref(), Some("Counting code · 12 / 40 repos"));
+        assert_eq!(footer_text(40, 40, 1_234_567, true).as_deref(), Some("40 repos · 1.2M lines of code"));
+        assert_eq!(footer_text(1, 1, 50, true).as_deref(), Some("1 repo · 50 lines of code"));
+        assert_eq!(footer_text(0, 0, 0, true), None);
+        assert_eq!(language_color("Rust"), language_color("Rust"));
     }
 }
