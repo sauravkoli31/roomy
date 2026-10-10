@@ -10,12 +10,13 @@ use crate::backend::loc::LocResult;
 use crate::backend::model::Node;
 use crate::ui::colors::CategoryColor;
 use crate::ui::format::{cell_text, format_count, format_date, format_size};
+use crate::ui::theme::{draw_icon, Icon};
 
 const ROW_H: f32 = 22.0;
 const INDENT: f32 = 16.0;
 /// Larger directories show their biggest children followed by a summary row.
 const MAX_CHILDREN: usize = 300;
-const COLS: [(&str, f32); 5] = [("Lines of code", 100.0), ("Size", 90.0), ("% of parent", 150.0), ("Files", 80.0), ("Modified", 90.0)];
+const COLS: [(&str, f32); 5] = [("Size", 90.0), ("% of parent", 150.0), ("Files", 80.0), ("Lines of code", 100.0), ("Modified", 90.0)];
 
 struct Row {
     path: Vec<usize>,
@@ -93,8 +94,12 @@ pub fn show(
                     };
                     painter.add(Shape::convex_polygon(pts, visuals.weak_text_color(), Stroke::NONE));
                 }
-                let icon = Rect::from_center_size(pos2(indent + 20.0, rect.center().y), vec2(10.0, 10.0));
-                painter.rect_filled(icon, 2.0, Category::of(&n.name, n.is_dir).color());
+                let icon = Rect::from_center_size(pos2(indent + 20.0, rect.center().y), vec2(14.0, 14.0));
+                if n.is_dir {
+                    draw_icon(&painter, icon, Icon::FolderSolid, Category::of(&n.name, n.is_dir).color());
+                } else {
+                    draw_icon(&painter, icon, Icon::File, Category::of(&n.name, n.is_dir).color());
+                }
                 let name_clip = Rect::from_min_max(pos2(indent + 30.0, rect.min.y), pos2(name_right, rect.max.y));
                 let name_rect = painter.with_clip_rect(name_clip).text(
                     pos2(name_clip.min.x, rect.center().y),
@@ -151,17 +156,10 @@ fn draw_columns(
     let y = rect.center().y;
 
     let w = COLS[0].1;
-    if let Some((cell, counted)) = code {
-        let color = if counted { text } else { crate::ui::theme::TEXT_4 };
-        painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, cell, font.clone(), color);
-    }
-    x += w;
-
-    let w = COLS[1].1;
     painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format_size(size), font.clone(), text);
     x += w;
 
-    let w = COLS[2].1;
+    let w = COLS[1].1;
     let frac = (size as f64 / parent.max(1) as f64) as f32;
     let track = Rect::from_min_size(pos2(x + 8.0, y - 5.0), vec2(w - 64.0, 10.0));
     painter.rect_filled(track, 2.0, crate::ui::theme::RAISED);
@@ -171,9 +169,16 @@ fn draw_columns(
     painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format!("{:.1}%", frac * 100.0), font.clone(), text);
     x += w;
 
-    let w = COLS[3].1;
+    let w = COLS[2].1;
     if let Some(f) = files {
         painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, format_count(f), font.clone(), text);
+    }
+    x += w;
+
+    let w = COLS[3].1;
+    if let Some((cell, counted)) = code {
+        let color = if counted { text } else { crate::ui::theme::TEXT_4 };
+        painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, cell, font.clone(), color);
     }
     x += w;
 

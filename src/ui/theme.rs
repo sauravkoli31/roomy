@@ -272,6 +272,8 @@ pub enum Icon {
     Apps,
     Desktop,
     Search,
+    FolderSolid,
+    File,
 }
 
 /// Stroke icons drawn in a 16×16 design grid scaled to `rect`.
@@ -333,6 +335,16 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::Search => {
             painter.circle_stroke(p(7.0, 7.0), 4.5 * s, stroke);
             line(vec![p(10.5, 10.5), p(13.5, 13.5)]);
+        }
+        Icon::FolderSolid => {
+            // Filled folder: tab plus body.
+            painter.rect_filled(Rect::from_min_max(p(1.5, 3.0), p(6.5, 6.0)), 1.0 * s, color);
+            painter.rect_filled(Rect::from_min_max(p(1.5, 4.5), p(14.5, 13.0)), 1.5 * s, color);
+        }
+        Icon::File => {
+            // Page outline with a folded corner.
+            painter.add(Shape::closed_line(vec![p(4.0, 1.8), p(9.0, 1.8), p(12.5, 5.3), p(12.5, 14.2), p(4.0, 14.2)], stroke));
+            line(vec![p(9.0, 1.8), p(9.0, 5.3), p(12.5, 5.3)]);
         }
     }
 }
