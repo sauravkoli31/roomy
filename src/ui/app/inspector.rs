@@ -122,12 +122,15 @@ fn code_section(ui: &mut Ui, result: &loc::LocResult) {
         }
         loc::LocResult::Counted(s) => {
             ui.label(RichText::new(format!("{} lines", format_count(s.total.code))).font(theme::semibold(20.0)).color(theme::TEXT));
-            let detail = format!(
+            let mut detail = format!(
                 "{} source files · {} comments · {} blank",
                 format_count(s.total.files),
                 format_count(s.total.comments),
                 format_count(s.total.blanks)
             );
+            if s.other.code > 0 {
+                detail.push_str(&format!(" · {} lines of data & docs", format_count(s.other.code)));
+            }
             ui.add(egui::Label::new(RichText::new(detail).size(11.5).color(theme::TEXT_3)).wrap());
             if s.languages.is_empty() {
                 return;

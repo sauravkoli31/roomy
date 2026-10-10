@@ -171,6 +171,7 @@ mod tests {
         let counted = LocResult::Counted(RepoStats {
             total: Counts { files: 3, code: 128_400, comments: 0, blanks: 0 },
             languages: vec![("Rust".into(), Counts::default()), ("TypeScript".into(), Counts::default())],
+            other: Counts::default(),
         });
         assert_eq!(cell_text(None), "");
         assert_eq!(cell_text(Some(&LocResult::Pending)), "…");

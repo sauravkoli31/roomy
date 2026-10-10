@@ -38,6 +38,42 @@ pub struct RepoStats {
     pub total: Counts,
     /// Sorted by code lines, largest first.
     pub languages: Vec<(String, Counts)>,
+    /// Data, config and prose (JSON, Markdown, ...): counted here instead of in `total`.
+    pub other: Counts,
+}
+
+/// Dependency lockfiles: huge, generated, and not worth reporting anywhere.
+const LOCKFILES: &[&str] = &[
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "bun.lockb",
+    "Cargo.lock",
+    "Gemfile.lock",
+    "poetry.lock",
+    "Pipfile.lock",
+    "composer.lock",
+    "go.sum",
+    "flake.lock",
+    "uv.lock",
+];
+
+/// Files above this size are generated or minified; skipped.
+const MAX_FILE_BYTES: u64 = 1_048_576;
+
+fn is_skipped(path: &Path) -> bool {
+    let lockfile = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| LOCKFILES.contains(&n));
+    lockfile || std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE_BYTES)
+}
+
+/// False for data, config and prose; true for programming languages.
+fn is_code(lang: tokei::LanguageType) -> bool {
+    use tokei::LanguageType as L;
+    !matches!(
+        lang,
+        L::Json | L::Yaml | L::Toml | L::Markdown | L::Text | L::Xml | L::Svg | L::Ini | L::ReStructuredText | L::AsciiDoc | L::Org
+    )
 }
 
 /// Half the cores, so counting never starves the UI or the rest of the machine.
@@ -69,17 +105,20 @@ pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Re
 
 fn count_files(files: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> {
     let config = tokei::Config::default();
-    let per_file: Vec<(&'static str, Counts)> = pool().install(|| {
+    let per_file: Vec<(tokei::LanguageType, Counts)> = pool().install(|| {
         files
             .par_iter()
             .filter_map(|f| {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
+                if is_skipped(f) {
+                    return None;
+                }
                 let lang = tokei::LanguageType::from_path(f, &config)?;
                 let stats = lang.parse(f.clone(), &config).ok()?.stats.summarise();
                 let counts = Counts { files: 1, code: stats.code as u64, comments: stats.comments as u64, blanks: stats.blanks as u64 };
-                Some((lang.name(), counts))
+                Some((lang, counts))
             })
             .collect()
     });
@@ -89,13 +128,18 @@ fn count_files(files: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> 
 
     let mut by_lang: HashMap<&'static str, Counts> = HashMap::new();
     let mut total = Counts::default();
-    for (name, c) in &per_file {
-        by_lang.entry(name).or_default().add(c);
-        total.add(c);
+    let mut other = Counts::default();
+    for (lang, c) in &per_file {
+        if is_code(*lang) {
+            by_lang.entry(lang.name()).or_default().add(c);
+            total.add(c);
+        } else {
+            other.add(c);
+        }
     }
     let mut languages: Vec<(String, Counts)> = by_lang.into_iter().map(|(n, c)| (n.to_string(), c)).collect();
     languages.sort_by(|a, b| b.1.code.cmp(&a.1.code).then_with(|| a.0.cmp(&b.0)));
-    Ok(RepoStats { total, languages })
+    Ok(RepoStats { total, languages, other })
 }
 
 #[cfg(test)]
@@ -128,6 +172,23 @@ mod tests {
         assert_eq!(s.total, Counts { files: 2, code: 5, comments: 2, blanks: 2 });
         assert_eq!(s.languages[0], ("Rust".to_string(), Counts { files: 1, code: 3, comments: 1, blanks: 1 }));
         assert_eq!(s.languages[1], ("Python".to_string(), Counts { files: 1, code: 2, comments: 1, blanks: 1 }));
+    }
+
+    #[test]
+    fn counts_only_programming_languages() {
+        let d = fixture("codeonly");
+        write(&d, "main.rs", b"fn main() {}\n");
+        write(&d, "data.json", b"{\n  \"a\": 1\n}\n");
+        write(&d, "README.md", b"# Title\n\ntext\n");
+        write(&d, "package-lock.json", b"{\n  \"lock\": true\n}\n");
+        let big = "var a = 1;\n".repeat(100_000);
+        assert!(big.len() > 1_048_576);
+        write(&d, "bundle.js", big.as_bytes());
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        assert_eq!(s.total, Counts { files: 1, code: 1, comments: 0, blanks: 0 }, "{s:?}");
+        assert_eq!(s.languages.len(), 1);
+        assert_eq!(s.other.files, 2, "json and md only: {s:?}");
+        assert!(s.other.code >= 3);
     }
 
     #[test]

@@ -168,7 +168,7 @@ mod tests {
     use crate::backend::loc::{Counts, RepoStats};
 
     fn counted(code: u64) -> LocResult {
-        LocResult::Counted(RepoStats { total: Counts { code, ..Default::default() }, languages: vec![] })
+        LocResult::Counted(RepoStats { total: Counts { code, ..Default::default() }, languages: vec![], other: Counts::default() })
     }
 
     #[test]
