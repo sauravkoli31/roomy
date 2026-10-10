@@ -1,5 +1,13 @@
 //! Git repo detection and background lines-of-code counting.
 
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
+
+use rayon::prelude::*;
+
 use crate::model::Node;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +54,103 @@ fn visit(node: &Node, path: &mut Vec<usize>, out: &mut Vec<Repo>) {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub files: u64,
+    pub code: u64,
+    pub comments: u64,
+    pub blanks: u64,
+}
+
+impl Counts {
+    fn add(&mut self, o: &Counts) {
+        self.files += o.files;
+        self.code += o.code;
+        self.comments += o.comments;
+        self.blanks += o.blanks;
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RepoStats {
+    pub total: Counts,
+    /// Sorted by code lines, largest first.
+    pub languages: Vec<(String, Counts)>,
+}
+
+/// Half the cores, so counting never starves the UI or the rest of the machine.
+fn pool() -> &'static rayon::ThreadPool {
+    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    POOL.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads((cores / 2).max(1))
+            .thread_name(|i| format!("loc-{i}"))
+            .build()
+            .expect("loc thread pool")
+    })
+}
+
+fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "cancelled")
+}
+
+/// Count source lines in the repo at `dir`, skipping ignored and hidden files and the `nested` repos.
+pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> {
+    std::fs::read_dir(dir)?; // surfaces "missing" and "permission denied" up front
+    let skip: Vec<PathBuf> = nested.to_vec();
+    let walker = ignore::WalkBuilder::new(dir)
+        .hidden(true)
+        .git_ignore(true)
+        .git_exclude(true)
+        .git_global(true)
+        .parents(false)
+        .follow_links(false)
+        .filter_entry(move |e| {
+            let is_dir = e.file_type().is_some_and(|t| t.is_dir());
+            !(is_dir && (e.file_name() == ".git" || skip.iter().any(|n| n == e.path())))
+        })
+        .build();
+    let mut files = Vec::new();
+    for entry in walker.flatten() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+        if entry.file_type().is_some_and(|t| t.is_file()) {
+            files.push(entry.into_path());
+        }
+    }
+
+    let config = tokei::Config::default();
+    let per_file: Vec<(&'static str, Counts)> = pool().install(|| {
+        files
+            .par_iter()
+            .filter_map(|f| {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let lang = tokei::LanguageType::from_path(f, &config)?;
+                let stats = lang.parse(f.clone(), &config).ok()?.stats.summarise();
+                let counts = Counts { files: 1, code: stats.code as u64, comments: stats.comments as u64, blanks: stats.blanks as u64 };
+                Some((lang.name(), counts))
+            })
+            .collect()
+    });
+    if cancel.load(Ordering::Relaxed) {
+        return Err(cancelled());
+    }
+
+    let mut by_lang: HashMap<&'static str, Counts> = HashMap::new();
+    let mut total = Counts::default();
+    for (name, c) in &per_file {
+        by_lang.entry(name).or_default().add(c);
+        total.add(c);
+    }
+    let mut languages: Vec<(String, Counts)> = by_lang.into_iter().map(|(n, c)| (n.to_string(), c)).collect();
+    languages.sort_by(|a, b| b.1.code.cmp(&a.1.code).then_with(|| a.0.cmp(&b.0)));
+    Ok(RepoStats { total, languages })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +186,62 @@ mod tests {
     #[test]
     fn no_repos_in_plain_tree() {
         assert!(find_repos(&dir("root", vec![dir("a", vec![file("x", 1)])])).is_empty());
+    }
+    use std::sync::atomic::AtomicBool;
+
+    /// A fresh empty directory under the system temp dir.
+    fn fixture(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("folder-size-loc-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".git")).unwrap();
+        dir
+    }
+
+    fn write(dir: &std::path::Path, rel: &str, text: &[u8]) {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    #[test]
+    fn counts_code_comments_blanks_per_language() {
+        let d = fixture("basic");
+        write(&d, "src/main.rs", b"// comment\nfn main() {\n\n    println!(\"hi\");\n}\n");
+        write(&d, "tool.py", b"# c\nx = 1\n\ny = 2\n");
+        write(&d, "notes.unknownext", b"not source\n");
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        assert_eq!(s.total, Counts { files: 2, code: 5, comments: 2, blanks: 2 });
+        assert_eq!(s.languages[0], ("Rust".to_string(), Counts { files: 1, code: 3, comments: 1, blanks: 1 }));
+        assert_eq!(s.languages[1], ("Python".to_string(), Counts { files: 1, code: 2, comments: 1, blanks: 1 }));
+    }
+
+    #[test]
+    fn respects_gitignore_hidden_and_nested_repos() {
+        let d = fixture("ignore");
+        write(&d, ".gitignore", b"build/\n");
+        write(&d, "build/gen.rs", b"fn a() {}\n");
+        write(&d, ".hidden/x.rs", b"fn b() {}\n");
+        write(&d, "vendor/lib/.git/HEAD", b"ref\n");
+        write(&d, "vendor/lib/l.rs", b"fn c() {}\n");
+        write(&d, "keep.rs", b"fn d() {}\n");
+        let s = count_repo(&d, &[d.join("vendor/lib")], &AtomicBool::new(false)).unwrap();
+        assert_eq!(s.total.files, 1, "only keep.rs counts: {s:?}");
+    }
+
+    #[test]
+    fn survives_binary_files_and_symlink_loops() {
+        let d = fixture("weird");
+        write(&d, "bad.rs", &[0xff, 0xfe, 0x00, b'\n', 0x80, 0x81]);
+        write(&d, "ok.rs", b"fn ok() {}\n");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&d, d.join("loop")).unwrap();
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        assert!(s.total.code >= 1);
+    }
+
+    #[test]
+    fn missing_folder_is_an_error() {
+        let gone = std::env::temp_dir().join("folder-size-loc-does-not-exist");
+        assert!(count_repo(&gone, &[], &AtomicBool::new(false)).is_err());
     }
 }
