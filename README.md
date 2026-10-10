@@ -1,0 +1,32 @@
+# Folder Size
+
+A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with [egui](https://github.com/emilk/egui).
+
+## Features
+
+- Scan any folder (picker, Home button, drag-and-drop, or `folder-size <path>`) or a whole disk from the sidebar
+- Parallel scanning (rayon) with live progress and a Stop button that keeps partial results
+- Counts allocated size on disk and counts hard-linked files only once
+- Views:
+  - **Sunburst**: radial chart, one ring per folder level; click a wedge to zoom in, click the centre to go up
+  - **Treemap**: squarified, nested treemap coloured as a heat map by size or by last-modified date, or coloured by file type
+  - **Outline**: TreeSize-style expandable outline with size, % of parent, file count and modified date
+  - **File types**: breakdown by category and by extension
+  - **Largest files**: the 200 biggest files in the current folder
+- "Graphite" interface: bundled Geist fonts, unified toolbar with back/forward and a clickable path, a sidebar with your disks, common folders and recent scans, and a details panel for the selected item
+- Search (⌘F) for files and folders below the current folder
+- The footer shows scan totals and scan speed (files/s and bytes/s), live while a scan is running
+- Shortcuts: ⌘[ / ⌘] back and forward, ⌘↑ or Backspace go up, ⌘R rescan, Esc clear search
+
+## Run
+
+```sh
+cargo run --release
+cargo run --release -- ~/Downloads   # start scanning a folder right away
+```
+
+On macOS, give the app (or your terminal) **Full Disk Access** to scan protected folders. Items that can't be read are counted and shown in the footer.
+
+## Fonts
+
+The Geist and Geist Mono fonts in `assets/fonts` are by Vercel and licensed under the SIL Open Font License (see `assets/fonts/OFL.txt`).
