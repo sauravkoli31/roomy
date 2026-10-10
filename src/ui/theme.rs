@@ -187,8 +187,8 @@ pub fn glow_progress(ui: &mut Ui, rect: Rect, fraction: Option<f32>, time: f64) 
         }
     };
     if fill.width() > 0.5 {
-        let halo = Shadow { offset: [0, 0], blur: 14, spread: 1, color: ACCENT.gamma_multiply(0.25) };
-        painter.add(halo.as_shape(fill, r));
+        let halo = Shadow { offset: [0, 0], blur: 6, spread: 0, color: ACCENT.gamma_multiply(0.25) };
+        painter.with_clip_rect(rect.expand(6.0)).add(halo.as_shape(fill, r));
         painter.rect_filled(fill, r, ACCENT);
     }
 }

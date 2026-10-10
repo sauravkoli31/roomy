@@ -74,7 +74,7 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("{} files · {}", format_count(files), format_size(bytes))).font(theme::mono(13.0)).color(theme::TEXT_2));
                 ui.label(RichText::new(format_rate(a.file_rate.round() as u64, a.byte_rate.round() as u64, 1.0)).font(theme::mono(12.0)).color(theme::TEXT_3));
-                ui.add_space(14.0);
+                ui.add_space(20.0);
                 let width = ui.available_width().min(520.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
                 let fraction = active.total.map(|_| a.fraction as f32);
@@ -85,7 +85,7 @@ impl App {
                         Some(eta) => format!("{}% · {eta}", a.percent()),
                         None => format!("{}%", a.percent()),
                     };
-                    ui.add_space(8.0);
+                    ui.add_space(14.0);
                     ui.label(RichText::new(text).font(theme::mono(12.0)).color(theme::TEXT_3));
                 }
             } else {

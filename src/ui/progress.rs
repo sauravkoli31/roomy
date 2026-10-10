@@ -16,11 +16,14 @@ const MAX_FRACTION: f32 = 0.99;
 /// Bytes the scan is expected to find: the used space of the disk when `path` is a mount point,
 /// else the size recorded by an earlier scan of `path`.
 pub fn scan_total(path: &Path, volumes: &[Volume], recent: &[(PathBuf, u64)]) -> Option<u64> {
+    // A zero total would pin the bar at 0%, so it counts as unknown.
     volumes
         .iter()
         .find(|v| v.mount == path)
         .map(|v| v.total.saturating_sub(v.available))
+        .filter(|used| *used > 0)
         .or_else(|| recent.iter().find(|(p, _)| p == path).map(|(_, size)| *size))
+        .filter(|size| *size > 0)
 }
 
 /// Scanned share of `total`, kept below 100% while the scan is still running.
@@ -157,6 +160,14 @@ mod tests {
     #[test]
     fn total_unknown() {
         assert_eq!(scan_total(Path::new("/x"), &[vol("/", 100, 30)], &[(PathBuf::from("/a"), 1)]), None);
+    }
+
+    #[test]
+    fn zero_total_is_unknown() {
+        assert_eq!(scan_total(Path::new("/a"), &[], &[(PathBuf::from("/a"), 0)]), None);
+        assert_eq!(scan_total(Path::new("/"), &[vol("/", 100, 100)], &[]), None);
+        let recent = vec![(PathBuf::from("/"), 5)];
+        assert_eq!(scan_total(Path::new("/"), &[vol("/", 100, 100)], &recent), Some(5));
     }
 
     #[test]
