@@ -213,6 +213,8 @@ impl App {
 
     /// What the main area shows.
     fn main_area(&self) -> MainArea {
+        // Starting a scan saves the session on screen; only a switch during the scan shows one.
+        debug_assert!(self.scan.is_none() || self.viewing_saved || self.session.is_none(), "a session is current during a scan without a switch");
         main_area(self.scan.is_some(), self.session.is_some(), self.viewing_saved)
     }
 
@@ -296,9 +298,10 @@ impl App {
         self.show_progress();
     }
 
+    /// A picked folder is opened like a sidebar click: shown from a kept scan if one has it.
     fn pick_and_scan(&mut self, ctx: &egui::Context) {
         if let Some(path) = rfd::FileDialog::new().set_title("Choose a folder to analyze").pick_folder() {
-            self.start_scan(path, ctx);
+            self.open_location(path, ctx);
         }
     }
 
@@ -566,8 +569,11 @@ impl App {
         // While a zoom runs, the chart views draw the shallower folder and zoom towards the deeper one;
         // every other view fades in.
         let zoomable = query.is_empty() && matches!(self.view, View::Sunburst | View::Treemap);
-        // Borrows only the session field, so the views can change other settings; content() runs
-        // only when the session is on screen.
+        if self.s().is_none() {
+            return action;
+        }
+        // The session is on screen (checked above). Borrowing only its field lets the views change
+        // other settings.
         let Some(session) = self.session.as_ref() else { return action };
         let root = session.root.clone();
         let mut drawn = session.nav.as_slice();
@@ -620,7 +626,7 @@ impl App {
                 treemap::show(ui, node, self.color_mode, zoom, loc_view, &mut action);
             }
             View::Outline => {
-                let s = self.session.as_mut().expect("content() runs only with a session");
+                let Some(s) = self.s_mut() else { return action };
                 let loc_view = s.loc.as_ref().map(|l| LocView { results: &l.results, kinds: &l.kinds, lines: &l.lines, base: &s.nav });
                 let selected_rel = s.selected.as_deref().and_then(|p| p.strip_prefix(s.nav.as_slice()));
                 list::show(ui, node, &s.nav, &mut s.expanded, selected_rel, loc_view, &mut action);
@@ -644,7 +650,7 @@ impl App {
                 }
             },
             View::Repos => {
-                let session = self.s().expect("content() runs only with a session");
+                let Some(session) = self.s() else { return action };
                 let mut rows: Vec<repos::Row> = session
                     .loc
                     .iter()
@@ -696,7 +702,7 @@ impl eframe::App for App {
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {
             let dir = if path.is_dir() { path } else { path.parent().map(Path::to_path_buf).unwrap_or(path) };
-            self.start_scan(dir, ctx);
+            self.open_location(dir, ctx);
         }
         self.handle_keys(ctx);
         if self.anim.as_ref().is_some_and(|a| a.finished()) || ctx.input(|i| i.pointer.any_pressed()) {
@@ -711,7 +717,6 @@ impl eframe::App for App {
             .frame(theme::frame(theme::BAR, Margin::symmetric(14, 0)))
             .show(ctx, |ui| self.toolbar(ui));
 
-        let main_area = self.main_area();
         if self.session.is_some() || self.scan.is_some() {
             egui::TopBottomPanel::bottom("footer")
                 .exact_height(28.0)
@@ -725,6 +730,8 @@ impl eframe::App for App {
             .frame(theme::frame(theme::SIDEBAR, Margin { left: 10, right: 10, top: 16, bottom: 14 }))
             .show(ctx, |ui| self.sidebar(ui));
 
+        // After the sidebar, whose clicks can switch sessions or bring a scan's progress back.
+        let main_area = self.main_area();
         if main_area == MainArea::Session {
             egui::SidePanel::right("inspector")
                 .exact_width(300.0)

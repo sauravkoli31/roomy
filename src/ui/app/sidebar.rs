@@ -68,8 +68,9 @@ impl App {
     }
 
     /// Show `path` from the session on screen or a saved one when it lies inside it, otherwise scan it.
-    /// A running scan is never restarted from here: a click on its path brings its progress back.
-    fn open_location(&mut self, path: PathBuf, ctx: &egui::Context) {
+    /// A running scan is never restarted from here: opening its path brings its progress back.
+    /// Sidebar clicks, the folder picker and drag-and-drop all open folders this way.
+    pub(super) fn open_location(&mut self, path: PathBuf, ctx: &egui::Context) {
         let scanning = self.scan.as_ref().map(|a| a.path.as_path());
         let current = self.s().map(|s| (s.root_path.as_path(), &*s.root));
         let saved: Vec<_> = self.saved.iter().map(|s| (s.root_path.as_path(), &*s.root)).collect();
