@@ -50,80 +50,83 @@ pub fn show(
         x += w;
     }
 
-    ScrollArea::vertical().auto_shrink(false).show_rows(ui, ROW_H, rows.len(), |ui, range| {
+    // show_rows reads item_spacing from this ui, so zero it before the call, not inside.
+    ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for idx in range {
-            let row = &rows[idx];
-            let (rect, mut resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
-            let painter = ui.painter_at(rect);
-            let visuals = ui.visuals();
-            let is_selected = row.more.is_none() && selected == Some(row.path.as_slice());
+        ScrollArea::vertical().auto_shrink(false).show_rows(ui, ROW_H, rows.len(), |ui, range| {
+            for idx in range {
+                let row = &rows[idx];
+                let (rect, mut resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
+                let painter = ui.painter_at(rect);
+                let visuals = ui.visuals();
+                let is_selected = row.more.is_none() && selected == Some(row.path.as_slice());
 
-            if is_selected {
-                painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
-            } else if resp.hovered() {
-                painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
-            } else if idx % 2 == 1 {
-                painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
-            }
-
-            let parent = node.get(&row.path[..row.path.len().saturating_sub(1)]).unwrap_or(node);
-            let indent = rect.min.x + 6.0 + row.depth as f32 * INDENT;
-            let name_right = rect.max.x - fixed - 4.0;
-            let text = visuals.text_color();
-
-            if let Some((count, bytes)) = row.more {
-                painter.text(pos2(indent + 30.0, rect.center().y), Align2::LEFT_CENTER, format!("… {} more items", format_count(count as u64)), FontId::proportional(12.0), visuals.weak_text_color());
-                draw_columns(&painter, rect, fixed, None, bytes, parent.size, None, None, visuals.weak_text_color());
-                continue;
-            }
-            let Some(n) = node.get(&row.path) else { continue };
-
-            let mut abs = base.to_vec();
-            abs.extend_from_slice(&row.path);
-            let open = expanded.contains(&abs);
-            if n.is_dir && !n.children.is_empty() {
-                let c = pos2(indent + 6.0, rect.center().y);
-                let pts = if open {
-                    vec![c + vec2(-4.0, -2.5), c + vec2(4.0, -2.5), c + vec2(0.0, 3.5)]
-                } else {
-                    vec![c + vec2(-2.5, -4.0), c + vec2(3.5, 0.0), c + vec2(-2.5, 4.0)]
-                };
-                painter.add(Shape::convex_polygon(pts, visuals.weak_text_color(), Stroke::NONE));
-            }
-            let icon = Rect::from_center_size(pos2(indent + 20.0, rect.center().y), vec2(10.0, 10.0));
-            painter.rect_filled(icon, 2.0, Category::of(&n.name, n.is_dir).color());
-            let name_clip = Rect::from_min_max(pos2(indent + 30.0, rect.min.y), pos2(name_right, rect.max.y));
-            let name_rect = painter.with_clip_rect(name_clip).text(
-                pos2(name_clip.min.x, rect.center().y),
-                Align2::LEFT_CENTER,
-                &n.name,
-                FontId::proportional(13.0),
-                if n.is_dir { visuals.strong_text_color() } else { text },
-            );
-            let repo = loc.and_then(|l| l.get(&row.path));
-            if let Some((kind, result)) = repo {
-                if name_rect.max.x + 46.0 < name_right {
-                    super::badge(&painter, pos2(name_rect.max.x + 6.0, 0.0), rect.center().y, kind);
+                if is_selected {
+                    painter.rect_filled(rect, 0.0, visuals.selection.bg_fill);
+                } else if resp.hovered() {
+                    painter.rect_filled(rect, 0.0, visuals.widgets.hovered.weak_bg_fill);
+                } else if idx % 2 == 1 {
+                    painter.rect_filled(rect, 0.0, visuals.faint_bg_color);
                 }
-                if let LocResult::Failed(reason) = result {
-                    resp = resp.on_hover_text(reason);
-                }
-            }
-            draw_columns(&painter, rect, fixed, repo, n.size, parent.size, Some(n.files), Some(n.modified), text);
 
-            if resp.double_clicked() && n.is_dir {
-                out.enter = Some(row.path.clone());
-            } else if resp.clicked() {
-                out.selected = Some(row.path.clone());
-                if n.is_dir && !n.children.is_empty() && !expanded.remove(&abs) {
-                    expanded.insert(abs);
+                let parent = node.get(&row.path[..row.path.len().saturating_sub(1)]).unwrap_or(node);
+                let indent = rect.min.x + 6.0 + row.depth as f32 * INDENT;
+                let name_right = rect.max.x - fixed - 4.0;
+                let text = visuals.text_color();
+
+                if let Some((count, bytes)) = row.more {
+                    painter.text(pos2(indent + 30.0, rect.center().y), Align2::LEFT_CENTER, format!("… {} more items", format_count(count as u64)), FontId::proportional(12.0), visuals.weak_text_color());
+                    draw_columns(&painter, rect, fixed, None, bytes, parent.size, None, None, visuals.weak_text_color());
+                    continue;
+                }
+                let Some(n) = node.get(&row.path) else { continue };
+
+                let mut abs = base.to_vec();
+                abs.extend_from_slice(&row.path);
+                let open = expanded.contains(&abs);
+                if n.is_dir && !n.children.is_empty() {
+                    let c = pos2(indent + 6.0, rect.center().y);
+                    let pts = if open {
+                        vec![c + vec2(-4.0, -2.5), c + vec2(4.0, -2.5), c + vec2(0.0, 3.5)]
+                    } else {
+                        vec![c + vec2(-2.5, -4.0), c + vec2(3.5, 0.0), c + vec2(-2.5, 4.0)]
+                    };
+                    painter.add(Shape::convex_polygon(pts, visuals.weak_text_color(), Stroke::NONE));
+                }
+                let icon = Rect::from_center_size(pos2(indent + 20.0, rect.center().y), vec2(10.0, 10.0));
+                painter.rect_filled(icon, 2.0, Category::of(&n.name, n.is_dir).color());
+                let name_clip = Rect::from_min_max(pos2(indent + 30.0, rect.min.y), pos2(name_right, rect.max.y));
+                let name_rect = painter.with_clip_rect(name_clip).text(
+                    pos2(name_clip.min.x, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    &n.name,
+                    FontId::proportional(13.0),
+                    if n.is_dir { visuals.strong_text_color() } else { text },
+                );
+                let repo = loc.and_then(|l| l.get(&row.path));
+                if let Some((kind, result)) = repo {
+                    if name_rect.max.x + 46.0 < name_right {
+                        super::badge(&painter, pos2(name_rect.max.x + 6.0, 0.0), rect.center().y, kind);
+                    }
+                    if let LocResult::Failed(reason) = result {
+                        resp = resp.on_hover_text(reason);
+                    }
+                }
+                draw_columns(&painter, rect, fixed, repo, n.size, parent.size, Some(n.files), Some(n.modified), text);
+
+                if resp.double_clicked() && n.is_dir {
+                    out.enter = Some(row.path.clone());
+                } else if resp.clicked() {
+                    out.selected = Some(row.path.clone());
+                    if n.is_dir && !n.children.is_empty() && !expanded.remove(&abs) {
+                        expanded.insert(abs);
+                    }
+                }
+                if resp.hovered() {
+                    out.hovered = Some(row.path.clone());
                 }
             }
-            if resp.hovered() {
-                out.hovered = Some(row.path.clone());
-            }
-        }
+        });
     });
 }
 
