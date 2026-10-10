@@ -70,6 +70,39 @@ impl LocState {
         self.results.values().filter(|r| !matches!(r, loc::LocResult::Pending)).count()
     }
 
+    /// Apply everything the worker has sent. A worker that disappears without `Finished`
+    /// (a panic while counting) fails its remaining repos instead of leaving them pending.
+    fn drain(&mut self) {
+        let Some(rx) = &self.rx else { return };
+        let mut ended = false;
+        loop {
+            match rx.try_recv() {
+                Ok(loc::LocMsg::Counted { path, result }) => {
+                    let value = match result {
+                        Ok(s) => loc::LocResult::Counted(s),
+                        Err(e) => loc::LocResult::Failed(e),
+                    };
+                    self.results.insert(path, value);
+                }
+                Ok(loc::LocMsg::Finished) => {
+                    ended = true;
+                    break;
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    for r in self.results.values_mut().filter(|r| matches!(r, loc::LocResult::Pending)) {
+                        *r = loc::LocResult::Failed("counting stopped unexpectedly".into());
+                    }
+                    ended = true;
+                    break;
+                }
+            }
+        }
+        if ended {
+            self.rx = None;
+        }
+    }
+
     fn total_code(&self) -> u64 {
         self.results.values().map(|r| if let loc::LocResult::Counted(s) = r { s.total.code } else { 0 }).sum()
     }
@@ -204,23 +237,8 @@ impl App {
     }
 
     fn poll_loc(&mut self) {
-        let Some(state) = &mut self.loc else { return };
-        let Some(rx) = &state.rx else { return };
-        let mut finished = false;
-        for msg in rx.try_iter() {
-            match msg {
-                loc::LocMsg::Counted { path, result } => {
-                    let value = match result {
-                        Ok(s) => loc::LocResult::Counted(s),
-                        Err(e) => loc::LocResult::Failed(e),
-                    };
-                    state.results.insert(path, value);
-                }
-                loc::LocMsg::Finished => finished = true,
-            }
-        }
-        if finished {
-            state.rx = None;
+        if let Some(state) = &mut self.loc {
+            state.drain();
         }
     }
 
@@ -1017,5 +1035,28 @@ fn reveal(path: &Path) {
     };
     if let Err(e) = result {
         eprintln!("could not reveal {}: {e}", path.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_dying_without_finished_marks_pending_repos_failed() {
+        let (tx, rx) = mpsc::channel();
+        let mut state = LocState {
+            repos: Vec::new(),
+            kinds: HashMap::new(),
+            results: HashMap::from([(vec![0], loc::LocResult::Pending), (vec![1], loc::LocResult::Pending)]),
+            rx: Some(rx),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        tx.send(loc::LocMsg::Counted { path: vec![0], result: Ok(loc::RepoStats::default()) }).unwrap();
+        drop(tx); // the worker panicked: no Finished
+        state.drain();
+        assert!(state.rx.is_none(), "a dead worker must end the counting state");
+        assert!(matches!(state.results[&vec![0]], loc::LocResult::Counted(_)));
+        assert!(matches!(state.results[&vec![1]], loc::LocResult::Failed(_)));
     }
 }

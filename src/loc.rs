@@ -114,6 +114,8 @@ fn git_files(dir: &Path, nested: &[PathBuf]) -> Option<Vec<PathBuf>> {
     let out = std::process::Command::new("git")
         .arg("-C")
         .arg(dir)
+        // Scanned folders are untrusted: a repo's own config must not run commands on index reads.
+        .args(["-c", "core.fsmonitor=false"])
         .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
         .stderr(std::process::Stdio::null())
         .output()
@@ -456,5 +458,41 @@ mod tests {
         assert!(git(&["add", "-f", "app.py"]).unwrap().status.success());
         let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
         assert_eq!(s.total.files, 1, "tracked app.py counts, ignored scratch.py does not: {s:?}");
+    }
+    /// A real git repo (skips the test when git is missing).
+    fn git_fixture(name: &str) -> Option<std::path::PathBuf> {
+        let d = fixture(name);
+        std::fs::remove_dir_all(d.join(".git")).unwrap();
+        let ok = std::process::Command::new("git").arg("-C").arg(&d).args(["init", "-q"]).status().ok()?.success();
+        ok.then_some(d)
+    }
+
+    #[test]
+    fn never_runs_repo_configured_fsmonitor() {
+        // An extracted archive can carry a .git/config that runs a command on every index read.
+        let Some(d) = git_fixture("fsmonitor") else { return };
+        let marker = d.join("PWNED");
+        let cmd = format!("touch '{}'; true", marker.display());
+        std::process::Command::new("git").arg("-C").arg(&d).args(["config", "core.fsmonitor", &cmd]).status().unwrap();
+        write(&d, "a.rs", b"fn a() {}\n");
+        count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        assert!(!marker.exists(), "counting must not execute core.fsmonitor");
+    }
+
+    #[test]
+    fn git_path_respects_ignore_hidden_and_nested_repos() {
+        let Some(d) = git_fixture("gitpath") else { return };
+        write(&d, ".gitignore", b"build/\n");
+        write(&d, "build/gen.rs", b"fn a() {}\n");
+        write(&d, ".hidden/x.rs", b"fn b() {}\n");
+        write(&d, "keep.rs", b"fn d() {}\n");
+        let nested = d.join("vendor/lib");
+        write(&d, "vendor/lib/l.rs", b"fn c() {}\n");
+        std::process::Command::new("git").arg("-C").arg(&nested).args(["init", "-q"]).status().unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&d, d.join("loop")).unwrap();
+        assert!(git_files(&d, std::slice::from_ref(&nested)).is_some(), "this test must exercise the git path");
+        let s = count_repo(&d, &[nested], &AtomicBool::new(false)).unwrap();
+        assert_eq!(s.total.files, 1, "only keep.rs counts: {s:?}");
     }
 }
