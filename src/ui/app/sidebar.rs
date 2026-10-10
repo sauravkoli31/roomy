@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, Sense, Stroke, Ui};
 
-use super::nav::{resolve_in_tree, resolve_lexical};
+use super::nav::{openable_in_tree, resolve_lexical};
 use super::App;
 use crate::backend::platform::Volume;
 use crate::ui::format::format_size;
@@ -11,17 +11,17 @@ use crate::ui::theme::{self, Icon};
 impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 4.0;
-        let mut scan_target = None;
+        let mut open_target = None;
         theme::section_label(ui, "Locations");
         ui.add_space(2.0);
         for vol in &self.volumes {
             if disk_card(ui, vol).clicked() {
-                scan_target = Some(vol.mount.clone());
+                open_target = Some(vol.mount.clone());
             }
         }
         for (icon, name, path) in &self.places {
             if sidebar_row(ui, *icon, name, None, self.is_viewing(path)).clicked() {
-                scan_target = Some(path.clone());
+                open_target = Some(path.clone());
             }
         }
         if !self.recent.is_empty() {
@@ -32,8 +32,9 @@ impl App {
                 let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
                 let active = self.is_viewing(path);
                 let resp = sidebar_row(ui, Icon::Folder, &name, Some(&format_size(*size)), active).on_hover_text(path.display().to_string());
-                if resp.clicked() && !active {
-                    scan_target = Some(path.clone());
+                let is_scan_root = self.root.is_some() && *path == self.root_path && self.scan.is_some();
+                if resp.clicked() && !active && !is_scan_root {
+                    open_target = Some(path.clone());
                 }
             }
         }
@@ -52,7 +53,7 @@ impl App {
             }
         });
 
-        if let Some(target) = scan_target {
+        if let Some(target) = open_target {
             self.open_location(target, ui.ctx());
         }
     }
@@ -60,7 +61,7 @@ impl App {
     /// Show `path` from the finished scan when it lies inside it, otherwise scan it.
     fn open_location(&mut self, path: PathBuf, ctx: &egui::Context) {
         let resolved = match (&self.root, &self.scan) {
-            (Some(root), None) => resolve_in_tree(root, &self.root_path, &path),
+            (Some(root), None) => openable_in_tree(root, &self.root_path, &path),
             _ => None,
         };
         match resolved {

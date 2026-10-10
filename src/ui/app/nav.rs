@@ -59,9 +59,31 @@ pub(super) fn resolve_in_tree(root: &Node, root_path: &Path, target: &Path) -> O
     })
 }
 
+/// Where a sidebar click should navigate to inside the finished scan, or None when it must rescan.
+/// Empty zero-byte directories are what the scanner stores for mount-point boundaries, so they count as unresolved.
+pub(super) fn openable_in_tree(root: &Node, root_path: &Path, target: &Path) -> Option<Vec<usize>> {
+    let index_path = resolve_in_tree(root, root_path, target)?;
+    let node = root.get(&index_path)?;
+    (!node.children.is_empty() || node.size > 0).then_some(index_path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_zero_byte_dir_is_not_openable() {
+        let mut full = Node::dir("full".into(), 0);
+        full.children = vec![Node::file("f".into(), 5, 0)];
+        full.finalize();
+        let mut root = Node::dir("r".into(), 0);
+        root.children = vec![Node::dir("mnt".into(), 0), full];
+        root.finalize();
+        let root_path = Path::new("/r");
+        assert_eq!(openable_in_tree(&root, root_path, Path::new("/r/mnt")), None);
+        let i = root.children.iter().position(|c| c.name == "full").unwrap();
+        assert_eq!(openable_in_tree(&root, root_path, Path::new("/r/full")), Some(vec![i]));
+    }
 
     fn dir(name: &str, children: Vec<Node>) -> Node {
         let mut n = Node::dir(name.into(), 0);
