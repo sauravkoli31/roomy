@@ -1,5 +1,6 @@
 mod anim;
 mod app;
+mod loc;
 mod model;
 mod scan;
 mod theme;

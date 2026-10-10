@@ -161,6 +161,15 @@ impl Category {
     }
 }
 
+/// Short counts for tight spaces: `9,999`, `12.3k`, `1.2M`.
+pub fn format_compact(n: u64) -> String {
+    match n {
+        0..=9_999 => format_count(n),
+        10_000..=999_999 => format!("{:.1}k", n as f64 / 1e3),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
 /// Unix seconds to `27 Sep 2026` (UTC).
 pub fn format_date_long(secs: i64) -> String {
     let iso = format_date(secs);
@@ -220,5 +229,8 @@ mod tests {
         assert_eq!(format_rate(1_000, 2_000_000_000, 2.0), "500 files/s · 1.00 GB/s");
         assert_eq!(kind_label("clip.mp4", false), "MP4 · Video");
         assert_eq!(kind_label("Foo.app", true), "Application bundle");
+        assert_eq!(format_compact(9_999), "9,999");
+        assert_eq!(format_compact(12_345), "12.3k");
+        assert_eq!(format_compact(1_234_567), "1.2M");
     }
 }
