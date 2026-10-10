@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, Sense, Stroke, Ui};
 
 use super::nav::resolve_lexical;
-use super::session::{open_decision, OpenDecision};
+use super::session::{open_decision, switch_navigates, OpenDecision};
 use super::App;
 use crate::backend::platform::{Volume, VolumeKind};
 use crate::ui::format::format_size;
@@ -13,7 +13,6 @@ impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 4.0;
         let mut open_target = None;
-        let mut show_scan = false;
         for (kind, label) in [(VolumeKind::Internal, "This Mac"), (VolumeKind::External, "External"), (VolumeKind::Network, "Network")] {
             let mut group = self.volumes.iter().filter(|v| v.kind == kind).peekable();
             if group.peek().is_none() {
@@ -43,14 +42,8 @@ impl App {
                 let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
                 let active = self.is_viewing(path);
                 let resp = sidebar_row(ui, Icon::Folder, &name, Some(&format_size(*size)), active).on_hover_text(path.display().to_string());
-                // A running scan is never restarted from here; its row brings its progress back.
-                let is_scan_root = self.scan.as_ref().is_some_and(|a| a.path == *path);
                 if resp.clicked() && !active {
-                    if is_scan_root {
-                        show_scan = true;
-                    } else {
-                        open_target = Some(path.clone());
-                    }
+                    open_target = Some(path.clone());
                 }
             }
         }
@@ -69,25 +62,31 @@ impl App {
             }
         });
 
-        if show_scan && self.viewing_saved {
-            self.show_progress();
-        }
         if let Some(target) = open_target {
             self.open_location(target, ui.ctx());
         }
     }
 
     /// Show `path` from the session on screen or a saved one when it lies inside it, otherwise scan it.
+    /// A running scan is never restarted from here: a click on its path brings its progress back.
     fn open_location(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let scanning = self.scan.as_ref().map(|a| a.path.as_path());
         let current = self.s().map(|s| (s.root_path.as_path(), &*s.root));
         let saved: Vec<_> = self.saved.iter().map(|s| (s.root_path.as_path(), &*s.root)).collect();
-        match open_decision(&path, current, &saved) {
+        match open_decision(&path, scanning, current, &saved) {
             OpenDecision::NavigateCurrent(index_path) => self.navigate(index_path),
             OpenDecision::SwitchTo(index, index_path) => {
                 self.switch_to(index);
-                self.navigate(index_path);
+                if switch_navigates(&index_path) {
+                    self.navigate(index_path);
+                }
             }
             OpenDecision::Scan => self.start_scan(path, ctx),
+            OpenDecision::ShowProgress => {
+                if self.viewing_saved {
+                    self.show_progress();
+                }
+            }
         }
     }
 

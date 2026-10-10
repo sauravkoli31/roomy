@@ -102,11 +102,16 @@ pub(super) enum OpenDecision {
     /// Switch to the saved session at this index, then show this folder of it.
     SwitchTo(usize, Vec<usize>),
     Scan,
+    /// The path is the running scan's: bring its progress back instead of restarting it.
+    ShowProgress,
 }
 
-/// What a click on a disk, place or recent scan at `path` does: show it in the current tree, in the
-/// most specific saved tree that contains it, or scan it.
-pub(super) fn open_decision(path: &Path, current: Option<(&Path, &Node)>, saved: &[(&Path, &Node)]) -> OpenDecision {
+/// What a click on a disk, place or recent scan at `path` does: show the running scan of it, show it
+/// in the current tree or in the most specific saved tree that contains it, or scan it.
+pub(super) fn open_decision(path: &Path, scanning: Option<&Path>, current: Option<(&Path, &Node)>, saved: &[(&Path, &Node)]) -> OpenDecision {
+    if scanning == Some(path) {
+        return OpenDecision::ShowProgress;
+    }
     if let Some(index_path) = current.and_then(|(root_path, root)| openable_in_tree(root, root_path, path)) {
         return OpenDecision::NavigateCurrent(index_path);
     }
@@ -124,6 +129,12 @@ pub(super) fn open_decision(path: &Path, current: Option<(&Path, &Node)>, saved:
         Some((i, _, index_path)) => OpenDecision::SwitchTo(i, index_path),
         None => OpenDecision::Scan,
     }
+}
+
+/// After switching to a saved session for a click, whether to move to the clicked folder. A click on
+/// the session's root restores the folder, history and selection it was left with.
+pub(super) fn switch_navigates(index_path: &[usize]) -> bool {
+    !index_path.is_empty()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -183,8 +194,8 @@ mod tests {
         let root = data();
         let users = index_of(&root, "Users");
         let current = Some((Path::new("/data"), &root));
-        assert_eq!(open_decision(Path::new("/data/Users/x"), current, &[]), OpenDecision::NavigateCurrent(vec![users, 0]));
-        assert_eq!(open_decision(Path::new("/data"), current, &[]), OpenDecision::NavigateCurrent(vec![]));
+        assert_eq!(open_decision(Path::new("/data/Users/x"), None, current, &[]), OpenDecision::NavigateCurrent(vec![users, 0]));
+        assert_eq!(open_decision(Path::new("/data"), None, current, &[]), OpenDecision::NavigateCurrent(vec![]));
     }
 
     #[test]
@@ -192,7 +203,7 @@ mod tests {
         let cur = data();
         let other = dir("/other", vec![file("f")]);
         let saved = [(Path::new("/elsewhere"), &cur), (Path::new("/other"), &other)];
-        assert_eq!(open_decision(Path::new("/other"), Some((Path::new("/data"), &cur)), &saved), OpenDecision::SwitchTo(1, vec![]));
+        assert_eq!(open_decision(Path::new("/other"), None, Some((Path::new("/data"), &cur)), &saved), OpenDecision::SwitchTo(1, vec![]));
     }
 
     #[test]
@@ -200,7 +211,7 @@ mod tests {
         let root = data();
         let users = index_of(&root, "Users");
         let saved = [(Path::new("/data"), &root)];
-        assert_eq!(open_decision(Path::new("/data/Users/x/Documents"), None, &saved), OpenDecision::SwitchTo(0, vec![users, 0, 0]));
+        assert_eq!(open_decision(Path::new("/data/Users/x/Documents"), None, None, &saved), OpenDecision::SwitchTo(0, vec![users, 0, 0]));
     }
 
     #[test]
@@ -209,7 +220,7 @@ mod tests {
         let users = index_of(&root, "Users");
         let saved = [(Path::new("/data"), &root)];
         let current = Some((Path::new("/data"), &root));
-        assert_eq!(open_decision(Path::new("/data/Users"), current, &saved), OpenDecision::NavigateCurrent(vec![users]));
+        assert_eq!(open_decision(Path::new("/data/Users"), None, current, &saved), OpenDecision::NavigateCurrent(vec![users]));
     }
 
     #[test]
@@ -217,26 +228,48 @@ mod tests {
         let outer = data();
         let users = dir("Users", vec![dir("x", vec![dir("Documents", vec![file("a")])])]);
         let saved = [(Path::new("/data"), &outer), (Path::new("/data/Users"), &users), (Path::new("/"), &outer)];
-        assert_eq!(open_decision(Path::new("/data/Users/x"), None, &saved), OpenDecision::SwitchTo(1, vec![0]));
+        assert_eq!(open_decision(Path::new("/data/Users/x"), None, None, &saved), OpenDecision::SwitchTo(1, vec![0]));
         let saved = [(Path::new("/data/Users"), &users), (Path::new("/data"), &outer)];
-        assert_eq!(open_decision(Path::new("/data/Users/x"), None, &saved), OpenDecision::SwitchTo(0, vec![0]));
+        assert_eq!(open_decision(Path::new("/data/Users/x"), None, None, &saved), OpenDecision::SwitchTo(0, vec![0]));
     }
 
     #[test]
     fn an_unknown_path_is_scanned() {
         let root = data();
         let saved = [(Path::new("/data"), &root)];
-        assert_eq!(open_decision(Path::new("/elsewhere/x"), Some((Path::new("/data"), &root)), &saved), OpenDecision::Scan);
-        assert_eq!(open_decision(Path::new("/data/Users/nobody"), None, &saved), OpenDecision::Scan);
-        assert_eq!(open_decision(Path::new("/anything"), None, &[]), OpenDecision::Scan);
+        assert_eq!(open_decision(Path::new("/elsewhere/x"), None, Some((Path::new("/data"), &root)), &saved), OpenDecision::Scan);
+        assert_eq!(open_decision(Path::new("/data/Users/nobody"), None, None, &saved), OpenDecision::Scan);
+        assert_eq!(open_decision(Path::new("/anything"), None, None, &[]), OpenDecision::Scan);
     }
 
     #[test]
     fn an_empty_zero_byte_folder_is_scanned() {
         let root = data();
         let saved = [(Path::new("/data"), &root)];
-        assert_eq!(open_decision(Path::new("/data/mnt"), Some((Path::new("/data"), &root)), &[]), OpenDecision::Scan);
-        assert_eq!(open_decision(Path::new("/data/mnt"), None, &saved), OpenDecision::Scan);
+        assert_eq!(open_decision(Path::new("/data/mnt"), None, Some((Path::new("/data"), &root)), &[]), OpenDecision::Scan);
+        assert_eq!(open_decision(Path::new("/data/mnt"), None, None, &saved), OpenDecision::Scan);
+    }
+
+    #[test]
+    fn the_running_scans_path_shows_its_progress() {
+        let root = data();
+        let saved = [(Path::new("/data"), &root)];
+        let current = Some((Path::new("/data"), &root));
+        let scanning = Some(Path::new("/data"));
+        assert_eq!(open_decision(Path::new("/data"), scanning, current, &saved), OpenDecision::ShowProgress);
+        assert_eq!(open_decision(Path::new("/data/"), scanning, None, &saved), OpenDecision::ShowProgress);
+        assert_eq!(open_decision(Path::new("/new"), Some(Path::new("/new")), None, &[]), OpenDecision::ShowProgress);
+        // Other paths follow the usual rules while a scan runs.
+        let users = index_of(&root, "Users");
+        assert_eq!(open_decision(Path::new("/data/Users"), scanning, None, &saved), OpenDecision::SwitchTo(0, vec![users]));
+        assert_eq!(open_decision(Path::new("/other"), scanning, None, &saved), OpenDecision::Scan);
+    }
+
+    #[test]
+    fn switching_to_a_saved_root_keeps_its_folder() {
+        assert!(!switch_navigates(&[]), "a click on the saved root restores where it was left");
+        assert!(switch_navigates(&[0]));
+        assert!(switch_navigates(&[2, 1]));
     }
 
     #[test]
