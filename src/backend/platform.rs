@@ -119,9 +119,13 @@ pub fn load_volumes() -> Vec<Volume> {
     use std::ffi::CStr;
     use std::os::unix::ffi::OsStrExt;
 
+    // Read up to the NUL, never past the end of the fixed-size field.
     let cstr = |field: &[libc::c_char]| -> Vec<u8> {
-        // The kernel NUL-terminates these fixed-size fields.
-        unsafe { CStr::from_ptr(field.as_ptr()) }.to_bytes().to_vec()
+        let bytes: Vec<u8> = field.iter().map(|&c| c as u8).collect();
+        match CStr::from_bytes_until_nul(&bytes) {
+            Ok(s) => s.to_bytes().to_vec(),
+            Err(_) => bytes,
+        }
     };
     let entries = {
         let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
@@ -195,6 +199,7 @@ fn root_volume_name() -> String {
     .clone()
 }
 
+/// sysinfo stats every mount, so a dead network share can stall the watcher thread (never the UI).
 #[cfg(not(target_os = "macos"))]
 pub fn load_volumes() -> Vec<Volume> {
     let disks = sysinfo::Disks::new_with_refreshed_list();

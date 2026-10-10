@@ -8,12 +8,14 @@ description = "A DaisyDisk / TreeSize style disk usage analyzer"
 eframe = "0.32"
 rayon = "1"
 rfd = "0.16"
-sysinfo = "0.32"
 tokei = "15"
 ignore = "0.4"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+sysinfo = "0.32"
 
 [profile.release]
 opt-level = 3
