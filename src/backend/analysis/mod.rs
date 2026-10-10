@@ -1,5 +1,6 @@
 pub mod search;
 pub mod stats;
+pub mod type_files;
 
 #[cfg(test)]
 mod tests {
@@ -7,6 +8,7 @@ mod tests {
 
     use super::search::search;
     use super::stats::Stats;
+    use super::type_files::{files_of_type, TypeFilter};
     use crate::backend::filetype::{extension, Category};
     use crate::backend::model::Node;
 
@@ -103,6 +105,43 @@ mod tests {
         let got: Vec<u64> = stats.top_files.iter().map(|f| f.1).collect();
         assert_eq!(got, want);
         assert!(stats.top_files.iter().all(|(p, s)| root.get(p).is_some_and(|n| !n.is_dir && n.size == *s)));
+    }
+
+    #[test]
+    fn files_of_type_match_stats_rows() {
+        let root = tree();
+        let stats = Stats::compute(&root);
+        let mut nodes = Vec::new();
+        all(&root, &mut Vec::new(), &mut nodes);
+        let files: Vec<(Vec<usize>, &Node)> = nodes.into_iter().filter(|(_, n)| !n.is_dir).collect();
+        assert!(stats.categories.len() > 3 && stats.extensions.len() > 10);
+        assert!(stats.extensions.iter().any(|(e, _, _)| e == "(none)"));
+
+        let check = |filter: TypeFilter, bytes: u64, count: u64, matches: &dyn Fn(&Node) -> bool| {
+            let got = files_of_type(&root, &filter);
+            assert_eq!((got.bytes, got.files), (bytes, count), "{filter:?}");
+            let mut want: Vec<(Vec<usize>, u64)> = files.iter().filter(|(_, n)| matches(n)).map(|(p, n)| (p.clone(), n.size)).collect();
+            want.sort_by(|a, b| (b.1, &b.0).cmp(&(a.1, &a.0)));
+            want.truncate(500);
+            assert_eq!(got.items, want, "{filter:?}");
+        };
+        for &(cat, bytes, count) in &stats.categories {
+            check(TypeFilter::Category(cat), bytes, count, &|n| Category::of(&n.name, false) == cat);
+        }
+        for (ext, bytes, count) in &stats.extensions {
+            check(TypeFilter::Extension(ext.clone()), *bytes, *count, &|n| extension(&n.name) == *ext);
+        }
+        // Some type has more than 500 files, so the cap and the total are both exercised.
+        assert!(stats.extensions.iter().any(|e| e.2 > 500));
+    }
+
+    #[test]
+    fn files_of_type_without_matches_is_empty() {
+        let root = tree();
+        for filter in [TypeFilter::Extension("nope".into()), TypeFilter::Extension("PDF".into()), TypeFilter::Category(Category::Folder)] {
+            let got = files_of_type(&root, &filter);
+            assert!(got.items.is_empty() && got.files == 0 && got.bytes == 0, "{filter:?}");
+        }
     }
 
     #[test]

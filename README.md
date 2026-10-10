@@ -11,7 +11,7 @@ A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with [egu
   - **Sunburst**: radial chart, one ring per folder level; click a wedge to zoom in, click the centre to go up
   - **Treemap**: squarified, nested treemap coloured as a heat map by size or by last-modified date, or coloured by file type
   - **Outline**: TreeSize-style expandable outline with size, % of parent, file count and modified date
-  - **File types**: breakdown by category and by extension
+  - **File types**: breakdown by category and by extension; click a category or extension to list its files
   - **Largest files**: the 200 biggest files in the current folder
   - **Repos**: every git repository in the scan with its lines of code and top languages
 - "Graphite" interface: bundled Geist fonts, unified toolbar with back/forward and a clickable path, a sidebar with your disks, common folders and recent scans, and a details panel for the selected item

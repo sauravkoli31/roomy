@@ -6,14 +6,15 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, Margin, Modifiers, RichText, Ui};
 
-use crate::backend::analysis::search;
+use crate::backend::analysis::search::{self, MAX_RESULTS};
 use crate::backend::analysis::stats::Stats;
+use crate::backend::analysis::type_files::{files_of_type, TypeFilter, TypeFiles};
 use crate::backend::loc;
 use crate::backend::model::Node;
 use crate::backend::platform::{load_volumes, Volume};
 use crate::backend::scan::{self, Progress, ScanResult};
 use crate::ui::anim::{Kind, Transition};
-use crate::ui::format::format_count;
+use crate::ui::format::{format_count, format_size};
 use crate::ui::theme::{self, Icon};
 use crate::ui::views::treemap::ColorMode;
 use crate::ui::views::{list, path_list, repos, sunburst, treemap, types, Interaction, LocView, Zoom};
@@ -36,6 +37,8 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 type SearchCache = (Vec<usize>, String, Matches);
 /// Index paths relative to the searched folder, with sizes, largest first.
 type Matches = Vec<(Vec<usize>, u64)>;
+/// The files of one type below a folder, cached for (folder, type).
+type TypeCache = (Vec<usize>, TypeFilter, TypeFiles);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -148,6 +151,10 @@ pub struct App {
     query_changed: (String, Instant),
     search_results: Option<SearchCache>,
     search_jobs: Jobs<(Vec<usize>, String), Option<Matches>>,
+    /// The type opened from the Types view, whose files are listed instead of the breakdown.
+    type_filter: Option<TypeFilter>,
+    type_files: Option<TypeCache>,
+    type_jobs: Jobs<(Vec<usize>, TypeFilter), Option<TypeFiles>>,
     view: View,
     color_mode: ColorMode,
     scan: Option<ActiveScan>,
@@ -180,6 +187,9 @@ impl App {
             query_changed: (String::new(), Instant::now()),
             search_results: None,
             search_jobs: Jobs::new(cc.egui_ctx.clone()),
+            type_filter: None,
+            type_files: None,
+            type_jobs: Jobs::new(cc.egui_ctx.clone()),
             view: View::Sunburst,
             color_mode: ColorMode::Size,
             scan: None,
@@ -235,6 +245,9 @@ impl App {
                 self.stats_jobs.clear();
                 self.search_results = None;
                 self.search_jobs.clear();
+                self.type_filter = None;
+                self.type_files = None;
+                self.type_jobs.clear();
                 self.anim = None;
                 self.scan = None;
                 self.start_loc(ctx);
@@ -278,6 +291,9 @@ impl App {
         if let Some(((nav, query), Some(results))) = self.search_jobs.poll() {
             self.search_results = Some((nav, query, results));
         }
+        if let Some(((nav, filter), Some(files))) = self.type_jobs.poll() {
+            self.type_files = Some((nav, filter, files));
+        }
     }
 
     /// Start search and stats jobs for the current folder when the shown results are for
@@ -306,6 +322,23 @@ impl App {
             pending.search = true;
         }
 
+        match self.type_filter.clone().filter(|_| self.view == View::Types) {
+            None => self.type_jobs.clear(),
+            Some(filter) => {
+                let key = (self.nav.clone(), filter);
+                if self.type_files.as_ref().is_some_and(|(n, f, _)| *n == key.0 && *f == key.1) {
+                    self.type_jobs.clear();
+                } else {
+                    if !self.type_jobs.requested(&key) {
+                        let root = root.clone();
+                        let (nav, filter) = key.clone();
+                        self.type_jobs.request(key, move || root.get(&nav).map(|cur| files_of_type(cur, &filter)));
+                    }
+                    pending.types = self.type_jobs.pending();
+                }
+            }
+        }
+
         if matches!(self.view, View::Types | View::Largest) {
             if self.stats.as_ref().is_some_and(|(p, _)| *p == self.nav) {
                 self.stats_jobs.clear();
@@ -328,6 +361,34 @@ impl App {
         let mut ignored = Interaction::default();
         let out = if base == self.nav.as_slice() { action } else { &mut ignored };
         path_list::show_path_list(ui, node, title, items, selected, out);
+    }
+
+    /// The files of the open type, with a button back to the breakdown. While a list for another
+    /// folder is being replaced, the old one stays visible, titled with its own folder.
+    fn type_list(&mut self, ui: &mut Ui, pending: bool, action: &mut Interaction) {
+        ui.add_space(6.0);
+        if theme::secondary_button(ui, "‹ All types", egui::vec2(96.0, 28.0)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.type_filter = None;
+            return;
+        }
+        match &self.type_files {
+            None if pending => busy_center(ui, "Analyzing…"),
+            None => {}
+            Some((base, filter, found)) => {
+                if pending {
+                    busy_row(ui, "Analyzing…");
+                }
+                let Some(node) = self.node(base) else { return };
+                let label = match filter {
+                    TypeFilter::Category(c) => c.label().to_owned(),
+                    TypeFilter::Extension(e) if e.starts_with('(') => e.clone(),
+                    TypeFilter::Extension(e) => format!(".{e}"),
+                };
+                let folder = display_name(node, &self.root_path, base.is_empty());
+                let title = type_list_title(&label, found.files, found.bytes, &folder, found.files > MAX_RESULTS as u64);
+                self.ranked_list(ui, base, &title, &found.items, action);
+            }
+        }
     }
 
     fn node(&self, abs: &[usize]) -> Option<&Node> {
@@ -360,6 +421,14 @@ impl App {
         }
     }
 
+    /// Back button and ⌘[: an open type list closes first, otherwise folder history goes back.
+    fn back_or_close_type_list(&mut self) {
+        match back_action(self.type_filter.is_some()) {
+            BackAction::CloseTypeList => self.type_filter = None,
+            BackAction::History => self.go_back(),
+        }
+    }
+
     fn rescan(&mut self, ctx: &egui::Context) {
         if self.root.is_some() && self.scan.is_none() {
             self.start_scan(self.root_path.clone(), ctx);
@@ -375,7 +444,7 @@ impl App {
             ctx.memory_mut(|m| m.request_focus(search_id()));
         }
         if cmd(Key::OpenBracket) {
-            self.go_back();
+            self.back_or_close_type_list();
         }
         if cmd(Key::CloseBracket) {
             self.go_forward();
@@ -384,7 +453,11 @@ impl App {
             self.go_up();
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            self.search.clear();
+            match esc_action(self.search.is_empty(), self.type_filter.is_some()) {
+                EscAction::ClearSearch => self.search.clear(),
+                EscAction::CloseTypeList => self.type_filter = None,
+                EscAction::Nothing => {}
+            }
         }
         let typing = ctx.wants_keyboard_input();
         if !typing && ctx.input(|i| i.key_pressed(Key::Backspace) || i.pointer.button_clicked(egui::PointerButton::Extra1)) {
@@ -451,6 +524,7 @@ impl App {
                 treemap::show(ui, node, self.color_mode, zoom, loc_view, &mut action);
             }
             View::Outline => list::show(ui, node, &self.nav, &mut self.expanded, selected_rel, loc_view, &mut action),
+            View::Types if self.type_filter.is_some() => self.type_list(ui, pending.types, &mut action),
             View::Types | View::Largest => match &self.stats {
                 None if pending.stats => busy_center(ui, "Analyzing…"),
                 None => {}
@@ -459,7 +533,9 @@ impl App {
                         busy_row(ui, "Analyzing…");
                     }
                     if self.view == View::Types {
-                        types::show_types(ui, s);
+                        if let Some(filter) = types::show_types(ui, s) {
+                            self.type_filter = Some(filter);
+                        }
                     } else {
                         let title = format!("{} largest files", s.top_files.len());
                         self.ranked_list(ui, base, &title, &s.top_files, &mut action);
@@ -499,6 +575,7 @@ impl App {
                 self.selected = Some(p.clone());
                 self.navigate(p);
                 self.view = View::Sunburst;
+                self.type_filter = None;
             }
             None => {}
         }
@@ -570,6 +647,7 @@ impl eframe::App for App {
 struct Pending {
     search: bool,
     stats: bool,
+    types: bool,
 }
 
 /// A spinner row above a list whose previous result stays visible while a new one is computed.
@@ -588,6 +666,45 @@ fn busy_center(ui: &mut Ui, label: &str) {
         ui.spinner();
         ui.label(RichText::new(label).color(theme::TEXT_3));
     });
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum EscAction {
+    ClearSearch,
+    CloseTypeList,
+    Nothing,
+}
+
+/// Esc clears the search first and closes the type list only when there is no search text.
+fn esc_action(search_empty: bool, type_list_open: bool) -> EscAction {
+    match (search_empty, type_list_open) {
+        (false, _) => EscAction::ClearSearch,
+        (true, true) => EscAction::CloseTypeList,
+        (true, false) => EscAction::Nothing,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BackAction {
+    CloseTypeList,
+    History,
+}
+
+fn back_action(type_list_open: bool) -> BackAction {
+    if type_list_open {
+        BackAction::CloseTypeList
+    } else {
+        BackAction::History
+    }
+}
+
+/// "{type} · {N} files · {size} in {folder}", plus a note when only the largest are listed.
+fn type_list_title(label: &str, files: u64, bytes: u64, folder: &str, capped: bool) -> String {
+    let mut title = format!("{label} · {} files · {} in {folder}", format_count(files), format_size(bytes));
+    if capped {
+        title.push_str(" · largest 500 shown");
+    }
+    title
 }
 
 fn search_id() -> egui::Id {
@@ -654,5 +771,26 @@ mod tests {
         state.drain();
         let expected = HashMap::from([(vec![], 13), (vec![0], 7), (vec![0, 0], 4), (vec![2], 6), (vec![0, 1], 3), (vec![0, 1, 0], 3)]);
         assert_eq!(state.lines, expected);
+    }
+
+    #[test]
+    fn esc_clears_search_before_closing_the_type_list() {
+        assert_eq!(esc_action(false, true), EscAction::ClearSearch);
+        assert_eq!(esc_action(false, false), EscAction::ClearSearch);
+        assert_eq!(esc_action(true, true), EscAction::CloseTypeList);
+        assert_eq!(esc_action(true, false), EscAction::Nothing);
+    }
+
+    #[test]
+    fn back_closes_the_type_list_before_history() {
+        assert_eq!(back_action(true), BackAction::CloseTypeList);
+        assert_eq!(back_action(false), BackAction::History);
+    }
+
+    #[test]
+    fn type_list_title_names_type_count_size_and_folder() {
+        assert_eq!(type_list_title(".mp4", 3, 2048, "Movies", false), "\u{2e}mp4 · 3 files · 2.05 KB in Movies");
+        assert!(type_list_title("Video", 1500, 0, "x", true).ends_with(" · largest 500 shown"));
+        assert!(!type_list_title("Video", 3, 0, "x", false).contains("largest"));
     }
 }

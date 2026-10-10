@@ -3,7 +3,7 @@ use std::collections::BinaryHeap;
 
 use crate::backend::model::Node;
 
-const MAX_RESULTS: usize = 500;
+pub const MAX_RESULTS: usize = 500;
 
 /// Case-insensitive name search below `node`; the 500 largest matches, largest first.
 pub fn search(node: &Node, query: &str) -> Vec<(Vec<usize>, u64)> {

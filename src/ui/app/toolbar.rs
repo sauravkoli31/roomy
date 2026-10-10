@@ -20,8 +20,8 @@ impl App {
                 ui.add_space(64.0);
             }
             ui.spacing_mut().item_spacing.x = 2.0;
-            if theme::icon_button(ui, Icon::Back, !self.back.is_empty(), "Back  ⌘[").clicked() {
-                self.go_back();
+            if theme::icon_button(ui, Icon::Back, !self.back.is_empty() || self.type_filter.is_some(), "Back  ⌘[").clicked() {
+                self.back_or_close_type_list();
             }
             if theme::icon_button(ui, Icon::Forward, !self.forward.is_empty(), "Forward  ⌘]").clicked() {
                 self.go_forward();
@@ -39,6 +39,7 @@ impl App {
                     let current = View::ALL.iter().position(|v| *v == self.view).unwrap_or(0);
                     if let Some(i) = theme::segmented(ui, &View::LABELS, current) {
                         self.view = View::ALL[i];
+                        self.type_filter = None;
                         self.search.clear();
                     }
                 }
