@@ -35,20 +35,36 @@ pub fn elide(parts: &[&str], max_w: f32, measure: &dyn Fn(&str) -> f32, min_tail
                 return Elided { dir: d, name: name.to_string() };
             }
         }
-        // Shorten inside the first folder (keeping a readable start) before giving it up.
+        // Shorten whichever of the first folder and the name is longer; the other only if that is not enough.
         let tail = join(&parents[n - min_tail..]);
         let first: Vec<char> = parents[0].chars().collect();
+        let floor = 12.min(name.chars().count());
+        let shrink_name = |d: &str| {
+            let shrunk = elide_name(name, &|s| fits(d, s));
+            (shrunk.chars().count() >= floor && fits(d, &shrunk)).then_some(shrunk)
+        };
+        let whole = format!("{}/…/{tail}", parents[0]);
+        let first_longer = measure(parents[0]) > measure(name);
+        if first_longer {
+            for h in (3..first.len().saturating_sub(1)).rev() {
+                let d = format!("{}…/…/{tail}", first[..h].iter().collect::<String>());
+                if fits(&d, name) {
+                    return Elided { dir: d, name: name.to_string() };
+                }
+            }
+        } else if let Some(shrunk) = shrink_name(&whole) {
+            return Elided { dir: whole, name: shrunk };
+        }
         for h in (3..first.len().saturating_sub(1)).rev() {
             let d = format!("{}…/…/{tail}", first[..h].iter().collect::<String>());
-            if fits(&d, name) {
-                return Elided { dir: d, name: name.to_string() };
+            if let Some(shrunk) = shrink_name(&d) {
+                return Elided { dir: d, name: shrunk };
             }
         }
-        // Then shorten the name, still keeping the first folder.
-        let d = format!("{}/…/{tail}", parents[0]);
-        let shrunk = elide_name(name, &|s| fits(&d, s));
-        if shrunk.chars().count() >= 12.min(name.chars().count()) && fits(&d, &shrunk) {
-            return Elided { dir: d, name: shrunk };
+        if first_longer {
+            if let Some(shrunk) = shrink_name(&whole) {
+                return Elided { dir: whole, name: shrunk };
+            }
         }
     }
     // Last resort: drop the first folder too.
@@ -172,12 +188,30 @@ mod tests {
     }
 
     #[test]
-    fn elides_first_folder_before_dropping_it() {
+    fn elides_first_folder_when_name_cannot_shrink_enough() {
+        let parts = ["turing-smart-screen-python", ".git", "objects", "pack", PACK];
+        let e = elide(&parts, 38.0, &chars, 0);
+        assert!(e.dir.starts_with("turing-sm") && e.dir.contains('…') && e.dir.ends_with("/…/"), "{e:?}");
+        assert!(e.name.contains('…') && e.name.chars().count() >= 12, "{e:?}");
+        assert!(e.full().chars().count() <= 38, "{e:?}");
+    }
+
+    #[test]
+    fn shortens_long_hash_name_before_project_folder() {
         let parts = ["turing-smart-screen-python", ".git", "objects", "pack", PACK];
         let e = elide(&parts, 70.0, &chars, 0);
-        assert!(e.dir.starts_with("turing-sm") && e.dir.contains('…') && e.dir.ends_with("/…/"), "{e:?}");
-        assert_eq!(e.name, PACK);
+        assert_eq!(e.dir, "turing-smart-screen-python/…/");
+        assert!(e.name.starts_with("pack-ed610b4f") && e.name.ends_with(".pack") && e.name.contains('…'), "{e:?}");
         assert!(e.full().chars().count() <= 70, "{e:?}");
+    }
+
+    #[test]
+    fn keeps_short_first_folder_whole_when_name_is_long() {
+        let parts = ["mocku", ".worktrees", "codex-116-generation-guards"];
+        let e = elide(&parts, 34.0, &chars, 0);
+        assert_eq!(e.dir, "mocku/…/");
+        assert!(e.name.starts_with("codex-116") && e.name.contains('…'), "{e:?}");
+        assert!(e.full().chars().count() <= 34, "{e:?}");
     }
 
     #[test]
