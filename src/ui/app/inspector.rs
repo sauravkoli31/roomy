@@ -4,7 +4,7 @@ use super::{display_name, tilde, App};
 use crate::backend::loc;
 use crate::backend::platform::{reveal, reveal_label};
 use crate::ui::colors::language_color;
-use crate::ui::format::{format_count, format_date_long, format_size, kind_label};
+use crate::ui::format::{format_count, format_date_long, format_size, kind_label, lines_of_code};
 use crate::ui::theme;
 
 impl App {
@@ -16,6 +16,7 @@ impl App {
         let parent = if target.is_empty() { None } else { self.node(&target[..target.len() - 1]) };
         let mut select = None;
         let repo = self.loc.as_ref().and_then(|s| Some((*s.kinds.get(&target)?, s.results.get(&target)?)));
+        let lines = self.loc.as_ref().and_then(|s| s.lines.get(&target).copied());
 
         ui.spacing_mut().item_spacing.y = 4.0;
         theme::section_label(ui, if is_current { "Current folder" } else { "Selected" });
@@ -66,6 +67,11 @@ impl App {
             theme::section_label(ui, "Code");
             ui.add_space(4.0);
             code_section(ui, result);
+        } else if let Some(lines) = lines {
+            ui.add_space(18.0);
+            theme::section_label(ui, "Code");
+            ui.add_space(4.0);
+            ui.label(RichText::new(lines_of_code(lines)).font(theme::semibold(20.0)).color(theme::TEXT));
         }
 
         if n.is_dir && !n.children.is_empty() {

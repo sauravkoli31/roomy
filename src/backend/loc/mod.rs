@@ -9,10 +9,12 @@ use std::sync::OnceLock;
 use rayon::prelude::*;
 
 mod files;
+pub mod per_node;
 pub mod repos;
 pub mod worker;
 
 use files::{git_files, walk_files};
+pub use per_node::Lines;
 pub use repos::{find_repos, jobs_for, Repo, RepoKind};
 pub use worker::{LocMsg, LocResult};
 
@@ -40,6 +42,12 @@ pub struct RepoStats {
     pub languages: Vec<(String, Counts)>,
     /// Data, config and prose (JSON, Markdown, ...): counted here instead of in `total`.
     pub other: Counts,
+}
+
+/// A repo's totals plus the code lines of each counted code file (absolute paths).
+pub struct RepoCount {
+    pub stats: RepoStats,
+    pub files: Vec<(PathBuf, u64)>,
 }
 
 /// Dependency lockfiles: huge, generated, and not worth reporting anywhere.
@@ -95,7 +103,7 @@ fn cancelled() -> io::Error {
 }
 
 /// Count source lines in the repo at `dir`, skipping ignored and hidden files and the `nested` repos.
-pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> {
+pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoCount> {
     std::fs::read_dir(dir)?; // surfaces "missing" and "permission denied" up front
     let files = match git_files(dir, nested) {
         Some(files) => files,
@@ -104,9 +112,9 @@ pub fn count_repo(dir: &Path, nested: &[PathBuf], cancel: &AtomicBool) -> io::Re
     count_files(&files, cancel)
 }
 
-fn count_files(files: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> {
+fn count_files(files: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoCount> {
     let config = tokei::Config::default();
-    let per_file: Vec<(tokei::LanguageType, Counts)> = pool().install(|| {
+    let per_file: Vec<(&PathBuf, tokei::LanguageType, Counts)> = pool().install(|| {
         files
             .par_iter()
             .filter_map(|f| {
@@ -119,7 +127,7 @@ fn count_files(files: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> 
                 let lang = tokei::LanguageType::from_path(f, &config)?;
                 let stats = lang.parse(f.clone(), &config).ok()?.stats.summarise();
                 let counts = Counts { files: 1, code: stats.code as u64, comments: stats.comments as u64, blanks: stats.blanks as u64 };
-                Some((lang, counts))
+                Some((f, lang, counts))
             })
             .collect()
     });
@@ -130,17 +138,19 @@ fn count_files(files: &[PathBuf], cancel: &AtomicBool) -> io::Result<RepoStats> 
     let mut by_lang: HashMap<&'static str, Counts> = HashMap::new();
     let mut total = Counts::default();
     let mut other = Counts::default();
-    for (lang, c) in &per_file {
+    let mut code_files = Vec::new();
+    for (f, lang, c) in &per_file {
         if is_code(*lang) {
             by_lang.entry(lang.name()).or_default().add(c);
             total.add(c);
+            code_files.push(((*f).clone(), c.code));
         } else {
             other.add(c);
         }
     }
     let mut languages: Vec<(String, Counts)> = by_lang.into_iter().map(|(n, c)| (n.to_string(), c)).collect();
     languages.sort_by(|a, b| b.1.code.cmp(&a.1.code).then_with(|| a.0.cmp(&b.0)));
-    Ok(RepoStats { total, languages, other })
+    Ok(RepoCount { stats: RepoStats { total, languages, other }, files: code_files })
 }
 
 #[cfg(test)]
@@ -169,10 +179,22 @@ mod tests {
         write(&d, "src/main.rs", b"// comment\nfn main() {\n\n    println!(\"hi\");\n}\n");
         write(&d, "tool.py", b"# c\nx = 1\n\ny = 2\n");
         write(&d, "notes.unknownext", b"not source\n");
-        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap().stats;
         assert_eq!(s.total, Counts { files: 2, code: 5, comments: 2, blanks: 2 });
         assert_eq!(s.languages[0], ("Rust".to_string(), Counts { files: 1, code: 3, comments: 1, blanks: 1 }));
         assert_eq!(s.languages[1], ("Python".to_string(), Counts { files: 1, code: 2, comments: 1, blanks: 1 }));
+    }
+
+    #[test]
+    fn keeps_code_lines_per_counted_code_file() {
+        let d = fixture("perfile");
+        write(&d, "src/main.rs", b"// comment\nfn main() {\n\n    println!(\"hi\");\n}\n");
+        write(&d, "tool.py", b"x = 1\n");
+        write(&d, "data.json", b"{\n  \"a\": 1\n}\n");
+        write(&d, "Cargo.lock", b"x = 1\n");
+        let mut files = count_repo(&d, &[], &AtomicBool::new(false)).unwrap().files;
+        files.sort();
+        assert_eq!(files, vec![(d.join("src/main.rs"), 3), (d.join("tool.py"), 1)]);
     }
 
     #[test]
@@ -185,7 +207,7 @@ mod tests {
         let big = "var a = 1;\n".repeat(100_000);
         assert!(big.len() > 1_048_576);
         write(&d, "bundle.js", big.as_bytes());
-        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap().stats;
         assert_eq!(s.total, Counts { files: 1, code: 1, comments: 0, blanks: 0 }, "{s:?}");
         assert_eq!(s.languages.len(), 1);
         assert_eq!(s.other.files, 2, "json and md only: {s:?}");
@@ -201,7 +223,7 @@ mod tests {
         write(&d, "vendor/lib/.git/HEAD", b"ref\n");
         write(&d, "vendor/lib/l.rs", b"fn c() {}\n");
         write(&d, "keep.rs", b"fn d() {}\n");
-        let s = count_repo(&d, &[d.join("vendor/lib")], &AtomicBool::new(false)).unwrap();
+        let s = count_repo(&d, &[d.join("vendor/lib")], &AtomicBool::new(false)).unwrap().stats;
         assert_eq!(s.total.files, 1, "only keep.rs counts: {s:?}");
     }
 
@@ -212,7 +234,7 @@ mod tests {
         write(&d, "ok.rs", b"fn ok() {}\n");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&d, d.join("loop")).unwrap();
-        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap().stats;
         assert!(s.total.code >= 1);
     }
 
@@ -235,7 +257,7 @@ mod tests {
         write(&d, "app.py", b"x = 1\n");
         write(&d, "scratch.py", b"y = 2\n");
         assert!(git(&["add", "-f", "app.py"]).unwrap().status.success());
-        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap();
+        let s = count_repo(&d, &[], &AtomicBool::new(false)).unwrap().stats;
         assert_eq!(s.total.files, 1, "tracked app.py counts, ignored scratch.py does not: {s:?}");
     }
     /// A real git repo (skips the test when git is missing).
@@ -271,7 +293,7 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&d, d.join("loop")).unwrap();
         assert!(git_files(&d, std::slice::from_ref(&nested)).is_some(), "this test must exercise the git path");
-        let s = count_repo(&d, &[nested], &AtomicBool::new(false)).unwrap();
+        let s = count_repo(&d, &[nested], &AtomicBool::new(false)).unwrap().stats;
         assert_eq!(s.total.files, 1, "only keep.rs counts: {s:?}");
     }
 }

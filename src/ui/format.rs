@@ -134,6 +134,11 @@ pub fn hover_line(result: &LocResult) -> String {
     }
 }
 
+/// Hover card and details panel line for an item inside a repo.
+pub fn lines_of_code(n: u64) -> String {
+    format!("{} lines of code", format_count(n))
+}
+
 pub fn footer_text(done: usize, total: usize, code: u64, finished: bool) -> Option<String> {
     if total == 0 {
         return None;
@@ -179,6 +184,7 @@ mod tests {
         assert_eq!(cell_text(Some(&counted)), "128,400");
         assert_eq!(hover_line(&counted), "128,400 lines of code · Rust, TypeScript");
         assert_eq!(hover_line(&LocResult::Pending), "counting lines…");
+        assert_eq!(lines_of_code(1_234), "1,234 lines of code");
         assert_eq!(footer_text(12, 40, 0, false).as_deref(), Some("Counting code · 12 / 40 repos"));
         assert_eq!(footer_text(40, 40, 1_234_567, true).as_deref(), Some("40 repos · 1.2M lines of code"));
         assert_eq!(footer_text(1, 1, 50, true).as_deref(), Some("1 repo · 50 lines of code"));

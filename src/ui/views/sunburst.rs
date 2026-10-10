@@ -159,7 +159,7 @@ pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, loc: Option<LocView>, 
     if let Some((path, n)) = hovered.as_ref().and_then(|p| node.get(p).map(|n| (p, n))) {
         let color = segments.iter().find(|s| s.path.as_ref() == Some(path)).map(|s| s.base).unwrap_or(theme::ACCENT);
         let parent = node.get(&path[..path.len() - 1]).unwrap_or(node);
-        let extra = loc.and_then(|l| l.get(path)).map(|(_, r)| crate::ui::format::hover_line(r));
+        let extra = loc.and_then(|l| l.hover_line(path));
         response.on_hover_ui_at_pointer(|ui| hover_card(ui, node, path, n, parent, color, extra));
     }
     out.hovered = hovered;

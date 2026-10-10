@@ -70,6 +70,8 @@ struct LocState {
     repos: Vec<loc::Repo>,
     kinds: HashMap<Vec<usize>, loc::RepoKind>,
     results: HashMap<Vec<usize>, loc::LocResult>,
+    /// Code lines of every file and folder inside a counted repo, merged from every repo's table.
+    lines: loc::Lines,
     rx: Option<mpsc::Receiver<loc::LocMsg>>,
     cancel: Arc<AtomicBool>,
 }
@@ -88,7 +90,13 @@ impl LocState {
             match rx.try_recv() {
                 Ok(loc::LocMsg::Counted { path, result }) => {
                     let value = match result {
-                        Ok(s) => loc::LocResult::Counted(s),
+                        Ok((s, lines)) => {
+                            // Tables overlap on the folders around nested repos: sum them.
+                            for (p, n) in lines {
+                                *self.lines.entry(p).or_default() += n;
+                            }
+                            loc::LocResult::Counted(s)
+                        }
                         Err(e) => loc::LocResult::Failed(e),
                     };
                     self.results.insert(path, value);
@@ -246,11 +254,12 @@ impl App {
         let jobs = loc::jobs_for(&self.root_path, root, &repos);
         let cancel = Arc::new(AtomicBool::new(false));
         let ctx = ctx.clone();
-        let rx = loc::worker::spawn(jobs, cancel.clone(), move || ctx.request_repaint());
+        let rx = loc::worker::spawn(jobs, root.clone(), cancel.clone(), move || ctx.request_repaint());
         self.loc = Some(LocState {
             kinds: repos.iter().map(|r| (r.path.clone(), r.kind)).collect(),
             results: repos.iter().map(|r| (r.path.clone(), loc::LocResult::Pending)).collect(),
             repos,
+            lines: HashMap::new(),
             rx: Some(rx),
             cancel,
         });
@@ -404,7 +413,7 @@ impl App {
         }
 
         let Some(node) = self.root.as_ref().and_then(|r| r.get(drawn)) else { return action };
-        let loc_view = self.loc.as_ref().map(|s| LocView { results: &s.results, kinds: &s.kinds, base: drawn });
+        let loc_view = self.loc.as_ref().map(|s| LocView { results: &s.results, kinds: &s.kinds, lines: &s.lines, base: drawn });
         let selected_rel = self.selected.as_deref().and_then(|s| s.strip_prefix(self.nav.as_slice()));
 
         if !query.is_empty() {
@@ -614,14 +623,36 @@ mod tests {
             repos: Vec::new(),
             kinds: HashMap::new(),
             results: HashMap::from([(vec![0], loc::LocResult::Pending), (vec![1], loc::LocResult::Pending)]),
+            lines: HashMap::new(),
             rx: Some(rx),
             cancel: Arc::new(AtomicBool::new(false)),
         };
-        tx.send(loc::LocMsg::Counted { path: vec![0], result: Ok(loc::RepoStats::default()) }).unwrap();
+        tx.send(loc::LocMsg::Counted { path: vec![0], result: Ok((loc::RepoStats::default(), loc::Lines::new())) }).unwrap();
         drop(tx); // the worker panicked: no Finished
         state.drain();
         assert!(state.rx.is_none(), "a dead worker must end the counting state");
         assert!(matches!(state.results[&vec![0]], loc::LocResult::Counted(_)));
         assert!(matches!(state.results[&vec![1]], loc::LocResult::Failed(_)));
+    }
+
+    #[test]
+    fn per_node_lines_merge_and_sum_where_repos_overlap() {
+        let (tx, rx) = mpsc::channel();
+        let mut state = LocState {
+            repos: Vec::new(),
+            kinds: HashMap::new(),
+            results: HashMap::from([(vec![], loc::LocResult::Pending), (vec![0, 1], loc::LocResult::Pending)]),
+            lines: HashMap::new(),
+            rx: Some(rx),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        let outer = loc::Lines::from([(vec![], 10), (vec![0], 4), (vec![0, 0], 4), (vec![2], 6)]);
+        let inner = loc::Lines::from([(vec![], 3), (vec![0], 3), (vec![0, 1], 3), (vec![0, 1, 0], 3)]);
+        tx.send(loc::LocMsg::Counted { path: vec![], result: Ok((loc::RepoStats::default(), outer)) }).unwrap();
+        tx.send(loc::LocMsg::Counted { path: vec![0, 1], result: Ok((loc::RepoStats::default(), inner)) }).unwrap();
+        tx.send(loc::LocMsg::Counted { path: vec![9], result: Err("x".into()) }).unwrap();
+        state.drain();
+        let expected = HashMap::from([(vec![], 13), (vec![0], 7), (vec![0, 0], 4), (vec![2], 6), (vec![0, 1], 3), (vec![0, 1, 0], 3)]);
+        assert_eq!(state.lines, expected);
     }
 }

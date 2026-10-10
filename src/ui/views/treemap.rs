@@ -105,8 +105,8 @@ pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, loc: 
                 } else {
                     ui.label(format!("Modified {}", format_date(n.modified)));
                 }
-                if let Some((_, r)) = loc.and_then(|l| l.get(path)) {
-                    ui.label(crate::ui::format::hover_line(r));
+                if let Some(line) = loc.and_then(|l| l.hover_line(path)) {
+                    ui.label(line);
                 }
             });
         }

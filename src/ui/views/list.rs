@@ -6,7 +6,7 @@ use eframe::egui::{pos2, vec2, Align2, Color32, FontId, Rect, ScrollArea, Sense,
 
 use super::{Interaction, LocView};
 use crate::backend::filetype::Category;
-use crate::backend::loc::{LocResult, RepoKind};
+use crate::backend::loc::LocResult;
 use crate::backend::model::Node;
 use crate::ui::colors::CategoryColor;
 use crate::ui::format::{format_count, format_date, format_size};
@@ -112,7 +112,11 @@ pub fn show(
                         resp = resp.on_hover_text(reason);
                     }
                 }
-                draw_columns(&painter, rect, fixed, repo, n.size, parent.size, Some(n.files), Some(n.modified), text);
+                let code = match repo {
+                    Some((_, result)) => Some((crate::ui::format::cell_text(Some(result)), matches!(result, LocResult::Counted(_)))),
+                    None => loc.and_then(|l| l.lines(&row.path)).map(|n| (format_count(n), true)),
+                };
+                draw_columns(&painter, rect, fixed, code, n.size, parent.size, Some(n.files), Some(n.modified), text);
 
                 if resp.double_clicked() && n.is_dir {
                     out.enter = Some(row.path.clone());
@@ -135,7 +139,7 @@ fn draw_columns(
     painter: &eframe::egui::Painter,
     rect: Rect,
     fixed: f32,
-    repo: Option<(RepoKind, &LocResult)>,
+    code: Option<(String, bool)>,
     size: u64,
     parent: u64,
     files: Option<u64>,
@@ -147,9 +151,9 @@ fn draw_columns(
     let y = rect.center().y;
 
     let w = COLS[0].1;
-    if let Some((_, result)) = repo {
-        let color = if matches!(result, LocResult::Counted(_)) { text } else { crate::ui::theme::TEXT_4 };
-        painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, crate::ui::format::cell_text(Some(result)), font.clone(), color);
+    if let Some((cell, counted)) = code {
+        let color = if counted { text } else { crate::ui::theme::TEXT_4 };
+        painter.text(pos2(x + w - 8.0, y), Align2::RIGHT_CENTER, cell, font.clone(), color);
     }
     x += w;
 

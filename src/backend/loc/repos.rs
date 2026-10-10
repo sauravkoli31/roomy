@@ -65,6 +65,8 @@ pub fn jobs_for(root_dir: &Path, root: &Node, repos: &[Repo]) -> Vec<Job> {
         .into_iter()
         .map(|r| Job {
             path: r.path.clone(),
+            // `repos` lists parents first, so the first prefix found is the outermost enclosing repo.
+            top: repos.iter().map(|o| &o.path).find(|o| r.path.starts_with(o)).unwrap_or(&r.path).clone(),
             dir: dir_of(root_dir, root, &r.path),
             nested: r.nested.iter().map(|n| dir_of(root_dir, root, n)).collect(),
         })
@@ -107,6 +109,25 @@ mod tests {
     fn no_repos_in_plain_tree() {
         assert!(find_repos(&dir("root", vec![dir("a", vec![file("x", 1)])])).is_empty());
     }
+    #[test]
+    fn nested_jobs_reach_up_to_the_outermost_enclosing_repo() {
+        // root (repo) ─ a/ ─ b/ (repo) ─ c/ (repo) ; d/ (repo, not nested)
+        let root = dir("root", vec![
+            dir(".git", vec![]),
+            dir("a", vec![dir("b", vec![dir(".git", vec![]), dir("c", vec![dir(".git", vec![])])])]),
+        ]);
+        let tops: Vec<_> = jobs_for(std::path::Path::new("/s"), &root, &find_repos(&root)).into_iter().map(|j| (j.path, j.top)).collect();
+        let a = root.children.iter().position(|c| c.name == "a").unwrap();
+        let b = vec![a, 0];
+        let c = root.get(&b).unwrap().children.iter().position(|n| n.name == "c").unwrap();
+        assert!(tops.contains(&(vec![], vec![])));
+        assert!(tops.contains(&(b.clone(), vec![])));
+        assert!(tops.contains(&([b.as_slice(), &[c]].concat(), vec![])));
+        let lone = dir("root", vec![dir("d", vec![dir(".git", vec![])])]);
+        let tops: Vec<_> = jobs_for(std::path::Path::new("/s"), &lone, &find_repos(&lone)).into_iter().map(|j| (j.path, j.top)).collect();
+        assert_eq!(tops, vec![(vec![0], vec![0])]);
+    }
+
     #[test]
     fn jobs_are_smallest_first_with_resolved_paths() {
         let root = dir("root", vec![
