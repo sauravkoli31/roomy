@@ -41,7 +41,7 @@ scripts/build-deb.sh amd64    # or arm64
 The packages are written to `dist/`. Install one with:
 
 ```sh
-sudo apt install ./dist/folder-size_<version>_<arch>.deb
+sudo apt install ./dist/folder-size_*_amd64.deb    # or _arm64
 ```
 
 Building for an architecture other than your machine's runs under emulation and takes longer.
