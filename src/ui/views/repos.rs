@@ -2,6 +2,7 @@
 
 use eframe::egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Sense, Ui};
 
+use super::elide::elide_all;
 use crate::backend::loc::{LocResult, RepoKind};
 use crate::ui::format::{cell_text, format_size, top_languages};
 use crate::ui::theme;
@@ -121,7 +122,12 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
 
     ScrollArea::vertical().auto_shrink(false).show_rows(ui, 26.0, rows.len(), |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        for i in range {
+        // Elide the visible names together so near-identical worktrees stay distinguishable.
+        let parts: Vec<Vec<&str>> = range.clone().map(|i| rows[i].name.split('/').collect()).collect();
+        let name_w = (ui.available_width() - fixed - 60.0 - 10.0).max(40.0);
+        let measure = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), theme::regular(13.0), theme::TEXT).size().x;
+        let elided = elide_all(&parts, name_w, &measure);
+        for (k, i) in range.enumerate() {
             let row = &rows[i];
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
             let p = ui.painter_at(r);
@@ -134,7 +140,10 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
             }
             let name_right = r.max.x - fixed - 60.0;
             let clip = Rect::from_min_max(r.min, pos2(name_right, r.max.y));
-            let name_rect = p.with_clip_rect(clip).text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, &row.name, theme::regular(13.0), theme::TEXT);
+            let e = &elided[k];
+            let dir = p.with_clip_rect(clip).text(pos2(r.min.x + 10.0, r.center().y), Align2::LEFT_CENTER, &e.dir, theme::regular(13.0), theme::TEXT_3);
+            let name_x = if e.dir.is_empty() { r.min.x + 10.0 } else { dir.max.x };
+            let name_rect = p.with_clip_rect(clip).text(pos2(name_x, r.center().y), Align2::LEFT_CENTER, &e.name, theme::regular(13.0), theme::TEXT);
             super::badge(&p, pos2(name_rect.max.x.min(name_right) + 6.0, 0.0), r.center().y, row.kind);
 
             let mut x = r.max.x - fixed;
@@ -149,8 +158,8 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
             p.text(pos2(x + COLS[2].1 - 8.0, r.center().y), Align2::RIGHT_CENTER, format_size(row.size), theme::mono(12.0), theme::TEXT_2);
 
             let resp = match row.result {
-                Some(LocResult::Failed(reason)) => resp.on_hover_text(reason),
-                _ => resp,
+                Some(LocResult::Failed(reason)) => resp.on_hover_text(format!("{}\n{reason}", row.name)),
+                _ => resp.on_hover_text(&row.name),
             };
             if resp.double_clicked() {
                 action = Some(Action::Open(row.path.clone()));

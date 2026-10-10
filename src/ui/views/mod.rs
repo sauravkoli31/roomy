@@ -4,6 +4,7 @@ use eframe::egui::{vec2, Painter, Pos2, Rect, Stroke, StrokeKind};
 
 use crate::backend::loc::{Lines, LocResult, RepoKind};
 
+pub mod elide;
 pub mod list;
 pub mod path_list;
 pub mod repos;
