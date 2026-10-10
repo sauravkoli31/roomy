@@ -1090,6 +1090,7 @@ name = "folder-size"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "libc",
  "rayon",
  "rfd",
  "sysinfo",
