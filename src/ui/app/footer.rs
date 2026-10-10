@@ -35,13 +35,14 @@ impl App {
                 });
                 return;
             }
-            let (Some(root), Some(s)) = (&self.root, &self.summary) else { return };
+            let Some(session) = self.s() else { return };
+            let (root, s) = (&session.root, &session.summary);
             let secs = s.elapsed.as_secs_f64();
             ui.label(dim(format!("{} · {} files", format_size(root.size), format_count(root.files))));
             ui.label(dim(format!("{} in {secs:.1} s", if s.cancelled { "Partial scan" } else { "Scanned" })));
             ui.label(dim(format_rate(root.files, root.size, secs)).color(theme::TEXT_2))
                 .on_hover_text("Average scan speed: files per second and bytes on disk per second");
-            if let Some(state) = &self.loc {
+            if let Some(state) = &session.loc {
                 let finished = state.rx.is_none();
                 if let Some(text) = footer_text(state.done(), state.repos.len(), state.total_code(), finished) {
                     if !finished {

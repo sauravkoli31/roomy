@@ -10,18 +10,18 @@ use crate::ui::views::LocView;
 
 impl App {
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
-        let target = self.selected.clone().filter(|p| self.node(p).is_some()).unwrap_or_else(|| self.nav.clone());
+        let target = self.selected().map(<[usize]>::to_vec).filter(|p| self.node(p).is_some()).unwrap_or_else(|| self.nav().to_vec());
         let Some(n) = self.node(&target) else { return };
-        let is_current = target == self.nav;
+        let is_current = target == self.nav();
         let path = self.full_path(&target);
         let parent = if target.is_empty() { None } else { self.node(&target[..target.len() - 1]) };
         let mut select = None;
-        let repo = self.loc.as_ref().and_then(|s| Some((*s.kinds.get(&target)?, s.results.get(&target)?)));
-        let lines = self.loc.as_ref().and_then(|s| LocView { results: &s.results, kinds: &s.kinds, lines: &s.lines, base: &[] }.lines(&target));
+        let repo = self.s().and_then(|s| s.loc.as_ref()).and_then(|s| Some((*s.kinds.get(&target)?, s.results.get(&target)?)));
+        let lines = self.s().and_then(|s| s.loc.as_ref()).and_then(|s| LocView { results: &s.results, kinds: &s.kinds, lines: &s.lines, base: &[] }.lines(&target));
 
         ui.spacing_mut().item_spacing.y = 4.0;
         theme::section_label(ui, if is_current { "Current folder" } else { "Selected" });
-        let name = display_name(n, &self.root_path, target.is_empty());
+        let name = display_name(n, self.root_path(), target.is_empty());
         ui.add(egui::Label::new(RichText::new(name).font(theme::semibold(18.0)).color(theme::TEXT)).wrap());
         ui.add(egui::Label::new(RichText::new(tilde(&path)).font(theme::mono(12.0)).color(theme::TEXT_3)).wrap());
         ui.add_space(12.0);
@@ -30,14 +30,14 @@ impl App {
             ui.label(RichText::new(format_size(n.size)).font(theme::semibold(32.0)).color(theme::TEXT));
             if let Some(p) = parent {
                 let pct = n.size as f64 / p.size.max(1) as f64 * 100.0;
-                let pname = display_name(p, &self.root_path, target.len() == 1);
+                let pname = display_name(p, self.root_path(), target.len() == 1);
                 ui.label(RichText::new(format!("{pct:.1}% of {pname}")).color(theme::TEXT_3));
             }
         });
         ui.add_space(12.0);
 
         // 2×2 stat grid.
-        let volume = self.volumes.iter().filter(|v| self.root_path.starts_with(&v.mount)).max_by_key(|v| v.mount.as_os_str().len());
+        let volume = self.volumes.iter().filter(|v| self.root_path().starts_with(&v.mount)).max_by_key(|v| v.mount.as_os_str().len());
         let used = volume.map(|v| v.total.saturating_sub(v.available)).unwrap_or(0);
         let cells = [
             ("Files", format_count(n.files)),
@@ -109,7 +109,7 @@ impl App {
         });
 
         if let Some(s) = select {
-            self.selected = Some(s);
+            self.set_selected(s);
         }
     }
 }

@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, Sense, Stroke, Ui};
 
-use super::nav::{openable_in_tree, resolve_lexical};
+use super::nav::resolve_lexical;
+use super::session::{open_decision, OpenDecision};
 use super::App;
 use crate::backend::platform::{Volume, VolumeKind};
 use crate::ui::format::format_size;
@@ -12,6 +13,7 @@ impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         ui.spacing_mut().item_spacing.y = 4.0;
         let mut open_target = None;
+        let mut show_scan = false;
         for (kind, label) in [(VolumeKind::Internal, "This Mac"), (VolumeKind::External, "External"), (VolumeKind::Network, "Network")] {
             let mut group = self.volumes.iter().filter(|v| v.kind == kind).peekable();
             if group.peek().is_none() {
@@ -41,9 +43,14 @@ impl App {
                 let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
                 let active = self.is_viewing(path);
                 let resp = sidebar_row(ui, Icon::Folder, &name, Some(&format_size(*size)), active).on_hover_text(path.display().to_string());
-                let is_scan_root = self.root.is_some() && *path == self.root_path && self.scan.is_some();
-                if resp.clicked() && !active && !is_scan_root {
-                    open_target = Some(path.clone());
+                // A running scan is never restarted from here; its row brings its progress back.
+                let is_scan_root = self.scan.as_ref().is_some_and(|a| a.path == *path);
+                if resp.clicked() && !active {
+                    if is_scan_root {
+                        show_scan = true;
+                    } else {
+                        open_target = Some(path.clone());
+                    }
                 }
             }
         }
@@ -62,29 +69,31 @@ impl App {
             }
         });
 
+        if show_scan && self.viewing_saved {
+            self.show_progress();
+        }
         if let Some(target) = open_target {
             self.open_location(target, ui.ctx());
         }
     }
 
-    /// Show `path` from the finished scan when it lies inside it, otherwise scan it.
+    /// Show `path` from the session on screen or a saved one when it lies inside it, otherwise scan it.
     fn open_location(&mut self, path: PathBuf, ctx: &egui::Context) {
-        let resolved = match (&self.root, &self.scan) {
-            (Some(root), None) => openable_in_tree(root, &self.root_path, &path),
-            _ => None,
-        };
-        match resolved {
-            Some(index_path) => self.navigate(index_path),
-            None => self.start_scan(path, ctx),
+        let current = self.s().map(|s| (s.root_path.as_path(), &*s.root));
+        let saved: Vec<_> = self.saved.iter().map(|s| (s.root_path.as_path(), &*s.root)).collect();
+        match open_decision(&path, current, &saved) {
+            OpenDecision::NavigateCurrent(index_path) => self.navigate(index_path),
+            OpenDecision::SwitchTo(index, index_path) => {
+                self.switch_to(index);
+                self.navigate(index_path);
+            }
+            OpenDecision::Scan => self.start_scan(path, ctx),
         }
     }
 
-    /// Whether the folder currently shown is exactly `path`.
+    /// Whether the folder on screen is exactly `path`.
     fn is_viewing(&self, path: &Path) -> bool {
-        match (&self.root, &self.scan) {
-            (Some(root), None) => resolve_lexical(root, &self.root_path, path).is_some_and(|p| p == self.nav),
-            _ => false,
-        }
+        self.s().is_some_and(|s| resolve_lexical(&s.root, &s.root_path, path).is_some_and(|p| p == s.nav))
     }
 }
 

@@ -20,13 +20,13 @@ impl App {
                 ui.add_space(64.0);
             }
             ui.spacing_mut().item_spacing.x = 2.0;
-            if theme::icon_button(ui, Icon::Back, !self.back.is_empty() || self.type_filter.is_some(), "Back  ⌘[").clicked() {
+            if theme::icon_button(ui, Icon::Back, self.s().is_some_and(|s| !s.back.is_empty() || s.type_filter.is_some()), "Back  ⌘[").clicked() {
                 self.back_or_close_type_list();
             }
-            if theme::icon_button(ui, Icon::Forward, !self.forward.is_empty(), "Forward  ⌘]").clicked() {
+            if theme::icon_button(ui, Icon::Forward, self.s().is_some_and(|s| !s.forward.is_empty()), "Forward  ⌘]").clicked() {
                 self.go_forward();
             }
-            if theme::icon_button(ui, Icon::Up, !self.nav.is_empty(), "Enclosing folder  ⌘↑").clicked() {
+            if theme::icon_button(ui, Icon::Up, !self.nav().is_empty(), "Enclosing folder  ⌘↑").clicked() {
                 self.go_up();
             }
             ui.add_space(12.0);
@@ -35,11 +35,11 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 self.search_field(ui);
-                if self.root.is_some() {
+                if self.s().is_some() {
                     let current = View::ALL.iter().position(|v| *v == self.view).unwrap_or(0);
                     if let Some(i) = theme::segmented(ui, &View::LABELS, current) {
                         self.view = View::ALL[i];
-                        self.type_filter = None;
+                        self.set_type_filter(None);
                         self.search.clear();
                     }
                 }
@@ -53,21 +53,21 @@ impl App {
 
     fn breadcrumbs(&mut self, ui: &mut Ui) {
         let sep = |ui: &mut Ui| ui.label(RichText::new("/").color(Color32::from_rgb(0x5E, 0x5E, 0x64)));
-        if self.root.is_none() {
+        if self.s().is_none() {
             ui.label(RichText::new("Folder Size").font(theme::semibold(13.0)).color(theme::TEXT));
             return;
         }
         // Folders above the scanned root are context only.
         let ancestors: Vec<String> = self
-            .root_path
+            .root_path()
             .parent()
             .map(|p| p.components().filter_map(|c| c.as_os_str().to_str()).filter(|s| *s != "/").map(str::to_owned).collect())
             .unwrap_or_default();
         let mut jump = None;
         let mut crumbs: Vec<(String, Option<usize>)> = ancestors.into_iter().map(|a| (a, None)).collect();
-        for depth in 0..=self.nav.len() {
-            if let Some(n) = self.node(&self.nav[..depth]) {
-                crumbs.push((display_name(n, &self.root_path, depth == 0), Some(depth)));
+        for depth in 0..=self.nav().len() {
+            if let Some(n) = self.node(&self.nav()[..depth]) {
+                crumbs.push((display_name(n, self.root_path(), depth == 0), Some(depth)));
             }
         }
         let font = theme::medium(13.0);
@@ -80,7 +80,7 @@ impl App {
         let fit = fit_crumbs(&widths, sep_w, ellipsis_w, strip.width());
         // Never paint past the space left of the view tabs.
         ui.set_clip_rect(ui.clip_rect().intersect(strip));
-        let tip = self.full_path(&self.nav).display().to_string();
+        let tip = self.full_path(self.nav()).display().to_string();
         ui.interact(strip, ui.id().with("crumb-strip"), Sense::hover()).on_hover_text(&tip);
 
         if fit.first_shown > 0 {
@@ -116,13 +116,13 @@ impl App {
             }
         }
         if let Some(d) = jump {
-            self.navigate(self.nav[..d].to_vec());
+            self.navigate(self.nav()[..d].to_vec());
         }
     }
 
     fn search_field(&mut self, ui: &mut Ui) {
-        let enabled = self.root.is_some();
-        let folder = self.node(&self.nav).map(|n| display_name(n, &self.root_path, self.nav.is_empty())).unwrap_or_default();
+        let enabled = self.s().is_some();
+        let folder = self.node(self.nav()).map(|n| display_name(n, self.root_path(), self.nav().is_empty())).unwrap_or_default();
         egui::Frame::new()
             .fill(theme::FIELD)
             .stroke(Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x3B)))

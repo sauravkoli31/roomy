@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -24,10 +24,12 @@ mod footer;
 mod inspector;
 mod jobs;
 mod nav;
+mod session;
 mod sidebar;
 mod toolbar;
 
 use jobs::Jobs;
+use session::{main_area, store_result, switch_session, MainArea, ScanSession};
 use sidebar::load_places;
 
 const MAX_RECENT: usize = 6;
@@ -74,7 +76,7 @@ struct Summary {
     cancelled: bool,
 }
 
-/// Background line counting for the repos in the current scan.
+/// Background line counting for the repos of one scan.
 struct LocState {
     repos: Vec<loc::Repo>,
     kinds: HashMap<Vec<usize>, loc::RepoKind>,
@@ -134,24 +136,27 @@ impl LocState {
     }
 }
 
+/// A session that is dropped (replaced by a rescan of its root) stops counting.
+impl Drop for LocState {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 pub struct App {
     volumes: Vec<Volume>,
     /// Updated volume lists from the mount watcher.
     volume_rx: mpsc::Receiver<Vec<Volume>>,
     places: Vec<(Icon, &'static str, PathBuf)>,
     recent: Vec<(PathBuf, u64)>,
-    root: Option<Arc<Node>>,
-    root_path: PathBuf,
-    summary: Option<Summary>,
-    /// Absolute index path from `root` to the folder being viewed.
-    nav: Vec<usize>,
-    back: Vec<Vec<usize>>,
-    forward: Vec<Vec<usize>>,
-    /// Absolute index path of the selected item.
-    selected: Option<Vec<usize>>,
+    /// The scan being viewed.
+    session: Option<ScanSession>,
+    /// Every other finished scan, kept until quit.
+    saved: Vec<ScanSession>,
+    /// A saved session was opened while a scan runs, so it is shown instead of the progress.
+    viewing_saved: bool,
     /// Absolute index path of the item under the pointer.
     hovered: Option<Vec<usize>>,
-    expanded: HashSet<Vec<usize>>,
     stats: Option<(Vec<usize>, Stats)>,
     stats_jobs: Jobs<Vec<usize>, Option<Stats>>,
     search: String,
@@ -159,8 +164,6 @@ pub struct App {
     query_changed: (String, Instant),
     search_results: Option<SearchCache>,
     search_jobs: Jobs<(Vec<usize>, String), Option<Matches>>,
-    /// The type opened from the Types view, whose files are listed instead of the breakdown.
-    type_filter: Option<TypeFilter>,
     type_files: Option<TypeCache>,
     type_jobs: Jobs<(Vec<usize>, TypeFilter), Option<TypeFiles>>,
     view: View,
@@ -169,7 +172,6 @@ pub struct App {
     error: Option<String>,
     /// Animation for the most recent change of folder.
     anim: Option<Transition>,
-    loc: Option<LocState>,
     repo_sort: repos::Sort,
 }
 
@@ -184,22 +186,16 @@ impl App {
             volume_rx,
             places: load_places(),
             recent: Vec::new(),
-            root: None,
-            root_path: PathBuf::new(),
-            summary: None,
-            nav: Vec::new(),
-            back: Vec::new(),
-            forward: Vec::new(),
-            selected: None,
+            session: None,
+            saved: Vec::new(),
+            viewing_saved: false,
             hovered: None,
-            expanded: HashSet::new(),
             stats: None,
             stats_jobs: Jobs::new(cc.egui_ctx.clone()),
             search: String::new(),
             query_changed: (String::new(), Instant::now()),
             search_results: None,
             search_jobs: Jobs::new(cc.egui_ctx.clone()),
-            type_filter: None,
             type_files: None,
             type_jobs: Jobs::new(cc.egui_ctx.clone()),
             view: View::Sunburst,
@@ -207,7 +203,6 @@ impl App {
             scan: None,
             error: None,
             anim: None,
-            loc: None,
             repo_sort: repos::Sort::default(),
         };
         if let Some(path) = initial {
@@ -216,10 +211,77 @@ impl App {
         app
     }
 
-    fn start_scan(&mut self, path: PathBuf, ctx: &egui::Context) {
-        if let Some(old) = self.loc.take() {
-            old.cancel.store(true, Ordering::Relaxed);
+    /// What the main area shows.
+    fn main_area(&self) -> MainArea {
+        main_area(self.scan.is_some(), self.session.is_some(), self.viewing_saved)
+    }
+
+    /// The session on screen; None while the main area shows a scan's progress or the welcome screen.
+    fn s(&self) -> Option<&ScanSession> {
+        self.session.as_ref().filter(|_| self.main_area() == MainArea::Session)
+    }
+
+    fn s_mut(&mut self) -> Option<&mut ScanSession> {
+        if self.main_area() == MainArea::Session {
+            self.session.as_mut()
+        } else {
+            None
         }
+    }
+
+    /// Absolute index path to the folder being viewed.
+    fn nav(&self) -> &[usize] {
+        self.s().map_or(&[], |s| &s.nav)
+    }
+
+    fn selected(&self) -> Option<&[usize]> {
+        self.s().and_then(|s| s.selected.as_deref())
+    }
+
+    fn set_selected(&mut self, path: Vec<usize>) {
+        if let Some(s) = self.s_mut() {
+            s.selected = Some(path);
+        }
+    }
+
+    fn type_filter(&self) -> Option<&TypeFilter> {
+        self.s().and_then(|s| s.type_filter.as_ref())
+    }
+
+    fn set_type_filter(&mut self, filter: Option<TypeFilter>) {
+        if let Some(s) = self.s_mut() {
+            s.type_filter = filter;
+        }
+    }
+
+    /// Forget everything computed from the tree that was on screen: its index paths mean nothing
+    /// in another tree.
+    fn clear_tree_caches(&mut self) {
+        self.hovered = None;
+        self.stats = None;
+        self.stats_jobs.clear();
+        self.search_results = None;
+        self.search_jobs.clear();
+        self.type_files = None;
+        self.type_jobs.clear();
+        self.anim = None;
+    }
+
+    /// Show the saved session `index`, also while a scan runs.
+    fn switch_to(&mut self, index: usize) {
+        switch_session(&mut self.session, &mut self.saved, index);
+        self.viewing_saved = self.scan.is_some();
+        self.clear_tree_caches();
+    }
+
+    /// Show the running scan's progress again after a saved session was opened during it.
+    fn show_progress(&mut self) {
+        self.saved.extend(self.session.take());
+        self.viewing_saved = false;
+        self.clear_tree_caches();
+    }
+
+    fn start_scan(&mut self, path: PathBuf, ctx: &egui::Context) {
         if let Some(old) = &self.scan {
             old.progress.cancel.store(true, Ordering::Relaxed);
         }
@@ -230,6 +292,8 @@ impl App {
         let total = scan_total(&path, &self.volumes, &self.recent);
         let now = Instant::now();
         self.scan = Some(ActiveScan { path, progress, rx, started: now, total, anim: ScanAnim::new(), last_frame: now });
+        // The session being viewed is kept while the progress is shown.
+        self.show_progress();
     }
 
     fn pick_and_scan(&mut self, ctx: &egui::Context) {
@@ -252,43 +316,41 @@ impl App {
                 self.recent.retain(|(p, _)| *p != path);
                 self.recent.insert(0, (path.clone(), root.size));
                 self.recent.truncate(MAX_RECENT);
-                self.root_path = path;
-                self.root = Some(Arc::new(root));
-                self.summary = Some(Summary { elapsed, errors, cancelled });
-                self.nav.clear();
-                self.back.clear();
-                self.forward.clear();
-                self.selected = None;
-                self.hovered = None;
-                self.expanded.clear();
-                self.stats = None;
-                self.stats_jobs.clear();
-                self.search_results = None;
-                self.search_jobs.clear();
-                self.type_filter = None;
-                self.type_files = None;
-                self.type_jobs.clear();
-                self.anim = None;
+                let result = ScanSession::new(path, root, Summary { elapsed, errors, cancelled });
+                store_result(&mut self.session, &mut self.saved, result);
                 self.scan = None;
+                self.viewing_saved = false;
+                self.clear_tree_caches();
                 self.start_loc(ctx);
             }
             Ok(ScanResult::Failed(msg)) => {
                 self.error = Some(msg);
-                self.scan = None;
+                self.end_failed_scan();
             }
             Err(mpsc::TryRecvError::Empty) => ctx.request_repaint(),
-            Err(mpsc::TryRecvError::Disconnected) => self.scan = None,
+            Err(mpsc::TryRecvError::Disconnected) => self.end_failed_scan(),
+        }
+    }
+
+    /// A scan that ended without a result goes back to the session viewed before it.
+    fn end_failed_scan(&mut self) {
+        self.scan = None;
+        self.viewing_saved = false;
+        if self.session.is_none() {
+            self.session = self.saved.pop();
+            self.clear_tree_caches();
         }
     }
 
     fn start_loc(&mut self, ctx: &egui::Context) {
-        let Some(root) = &self.root else { return };
+        let Some(session) = &mut self.session else { return };
+        let root = &session.root;
         let repos = loc::find_repos(root);
-        let jobs = loc::jobs_for(&self.root_path, root, &repos);
+        let jobs = loc::jobs_for(&session.root_path, root, &repos);
         let cancel = Arc::new(AtomicBool::new(false));
         let ctx = ctx.clone();
         let rx = loc::worker::spawn(jobs, root.clone(), cancel.clone(), move || ctx.request_repaint());
-        self.loc = Some(LocState {
+        session.loc = Some(LocState {
             kinds: repos.iter().map(|r| (r.path.clone(), r.kind)).collect(),
             results: repos.iter().map(|r| (r.path.clone(), loc::LocResult::Pending)).collect(),
             repos,
@@ -298,8 +360,9 @@ impl App {
         });
     }
 
+    /// Saved sessions keep counting in the background, so every session is drained.
     fn poll_loc(&mut self) {
-        if let Some(state) = &mut self.loc {
+        for state in self.session.iter_mut().chain(&mut self.saved).filter_map(|s| s.loc.as_mut()) {
             state.drain();
         }
     }
@@ -320,12 +383,13 @@ impl App {
     /// something else.
     fn request_jobs(&mut self, ctx: &egui::Context, query: &str) -> Pending {
         let mut pending = Pending::default();
-        let Some(root) = self.root.clone() else { return pending };
+        let Some(root) = self.s().map(|s| s.root.clone()) else { return pending };
+        let nav = self.nav().to_vec();
         if self.query_changed.0 != query {
             self.query_changed = (query.to_owned(), Instant::now());
         }
 
-        let key = (self.nav.clone(), query.to_owned());
+        let key = (nav.clone(), query.to_owned());
         if query.is_empty() || self.search_results.as_ref().is_some_and(|(n, q, _)| *n == key.0 && *q == key.1) {
             self.search_jobs.clear();
         } else if self.search_jobs.requested(&key) {
@@ -342,10 +406,10 @@ impl App {
             pending.search = true;
         }
 
-        match self.type_filter.clone().filter(|_| self.view == View::Types) {
+        match self.type_filter().cloned().filter(|_| self.view == View::Types) {
             None => self.type_jobs.clear(),
             Some(filter) => {
-                let key = (self.nav.clone(), filter);
+                let key = (nav.clone(), filter);
                 if self.type_files.as_ref().is_some_and(|(n, f, _)| *n == key.0 && *f == key.1) {
                     self.type_jobs.clear();
                 } else {
@@ -360,11 +424,10 @@ impl App {
         }
 
         if matches!(self.view, View::Types | View::Largest) {
-            if self.stats.as_ref().is_some_and(|(p, _)| *p == self.nav) {
+            if self.stats.as_ref().is_some_and(|(p, _)| *p == nav) {
                 self.stats_jobs.clear();
             } else {
-                if !self.stats_jobs.requested(&self.nav) {
-                    let nav = self.nav.clone();
+                if !self.stats_jobs.requested(&nav) {
                     self.stats_jobs.request(nav.clone(), move || root.get(&nav).map(Stats::compute));
                 }
                 pending.stats = self.stats_jobs.pending();
@@ -377,9 +440,9 @@ impl App {
     /// folder's list is computed is shown read-only, since its paths are relative to that folder.
     fn ranked_list(&self, ui: &mut Ui, base: &[usize], title: &str, items: &[(Vec<usize>, u64)], action: &mut Interaction) {
         let Some(node) = self.node(base) else { return };
-        let selected = self.selected.as_deref().and_then(|s| s.strip_prefix(base));
+        let selected = self.selected().and_then(|s| s.strip_prefix(base));
         let mut ignored = Interaction::default();
-        let out = if base == self.nav.as_slice() { action } else { &mut ignored };
+        let out = if base == self.nav() { action } else { &mut ignored };
         path_list::show_path_list(ui, node, title, items, selected, out);
     }
 
@@ -388,11 +451,11 @@ impl App {
     fn type_list(&mut self, ui: &mut Ui, pending: bool, action: &mut Interaction) {
         ui.add_space(6.0);
         if theme::secondary_button(ui, "‹ All types", egui::vec2(96.0, 28.0)).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-            self.type_filter = None;
+            self.set_type_filter(None);
             return;
         }
         // A list kept for another type is not shown while this type's list is computed.
-        match self.type_files.as_ref().filter(|(_, f, _)| Some(f) == self.type_filter.as_ref()) {
+        match self.type_files.as_ref().filter(|(_, f, _)| Some(f) == self.type_filter()) {
             None if pending => busy_center(ui, "Analyzing…"),
             None => {}
             Some((base, filter, found)) => {
@@ -405,7 +468,7 @@ impl App {
                     TypeFilter::Extension(e) if e.starts_with('(') => e.clone(),
                     TypeFilter::Extension(e) => format!(".{e}"),
                 };
-                let folder = display_name(node, &self.root_path, base.is_empty());
+                let folder = display_name(node, self.root_path(), base.is_empty());
                 let title = type_list_title(&label, found.files, found.bytes, &folder, found.files > MAX_RESULTS as u64);
                 self.ranked_list(ui, base, &title, &found.items, action);
             }
@@ -413,11 +476,15 @@ impl App {
     }
 
     fn node(&self, abs: &[usize]) -> Option<&Node> {
-        self.root.as_ref().and_then(|r| r.get(abs))
+        self.s().and_then(|s| s.node(abs))
+    }
+
+    fn root_path(&self) -> &Path {
+        self.s().map_or(Path::new(""), |s| &s.root_path)
     }
 
     fn full_path(&self, abs: &[usize]) -> PathBuf {
-        let mut path = self.root_path.clone();
+        let mut path = self.root_path().to_path_buf();
         for k in 1..=abs.len() {
             if let Some(n) = self.node(&abs[..k]) {
                 path.push(&n.name);
@@ -427,14 +494,15 @@ impl App {
     }
 
     fn apply(&mut self, action: Interaction) {
-        let abs = |rel: Vec<usize>| [self.nav.as_slice(), rel.as_slice()].concat();
+        let nav = self.nav().to_vec();
+        let abs = |rel: Vec<usize>| [nav.as_slice(), rel.as_slice()].concat();
         self.hovered = action.hovered.map(abs);
         if let Some(sel) = action.selected {
-            self.selected = Some(abs(sel));
+            self.set_selected(abs(sel));
         }
         if let Some(rel) = action.enter {
             let target = abs(rel);
-            self.selected = Some(target.clone());
+            self.set_selected(target.clone());
             self.navigate(target);
         }
         if action.go_up {
@@ -444,15 +512,19 @@ impl App {
 
     /// Back button and ⌘[: an open type list closes first, otherwise folder history goes back.
     fn back_or_close_type_list(&mut self) {
-        match back_action(self.type_filter.is_some()) {
-            BackAction::CloseTypeList => self.type_filter = None,
+        match back_action(self.type_filter().is_some()) {
+            BackAction::CloseTypeList => self.set_type_filter(None),
             BackAction::History => self.go_back(),
         }
     }
 
+    /// Rescan the session on screen; the result replaces it.
     fn rescan(&mut self, ctx: &egui::Context) {
-        if self.root.is_some() && self.scan.is_none() {
-            self.start_scan(self.root_path.clone(), ctx);
+        if self.scan.is_some() {
+            return;
+        }
+        if let Some(path) = self.s().map(|s| s.root_path.clone()) {
+            self.start_scan(path, ctx);
         }
     }
 
@@ -474,9 +546,9 @@ impl App {
             self.go_up();
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            match esc_action(self.search.is_empty(), self.type_filter.is_some()) {
+            match esc_action(self.search.is_empty(), self.type_filter().is_some()) {
                 EscAction::ClearSearch => self.search.clear(),
-                EscAction::CloseTypeList => self.type_filter = None,
+                EscAction::CloseTypeList => self.set_type_filter(None),
                 EscAction::Nothing => {}
             }
         }
@@ -494,7 +566,11 @@ impl App {
         // While a zoom runs, the chart views draw the shallower folder and zoom towards the deeper one;
         // every other view fades in.
         let zoomable = query.is_empty() && matches!(self.view, View::Sunburst | View::Treemap);
-        let mut drawn = self.nav.as_slice();
+        // Borrows only the session field, so the views can change other settings; content() runs
+        // only when the session is on screen.
+        let Some(session) = self.session.as_ref() else { return action };
+        let root = session.root.clone();
+        let mut drawn = session.nav.as_slice();
         let mut zoom = None;
         if let Some(anim) = &self.anim {
             match &anim.kind {
@@ -506,9 +582,8 @@ impl App {
             }
         }
 
-        let Some(node) = self.root.as_ref().and_then(|r| r.get(drawn)) else { return action };
-        let loc_view = self.loc.as_ref().map(|s| LocView { results: &s.results, kinds: &s.kinds, lines: &s.lines, base: drawn });
-        let selected_rel = self.selected.as_deref().and_then(|s| s.strip_prefix(self.nav.as_slice()));
+        let Some(node) = root.get(drawn) else { return action };
+        let loc_view = session.loc.as_ref().map(|s| LocView { results: &s.results, kinds: &s.kinds, lines: &s.lines, base: drawn });
 
         if !query.is_empty() {
             // The row's height is reserved while idle, so the list doesn't jump when a search starts or ends.
@@ -544,8 +619,13 @@ impl App {
                 ui.add_space(8.0);
                 treemap::show(ui, node, self.color_mode, zoom, loc_view, &mut action);
             }
-            View::Outline => list::show(ui, node, &self.nav, &mut self.expanded, selected_rel, loc_view, &mut action),
-            View::Types if self.type_filter.is_some() => self.type_list(ui, pending.types, &mut action),
+            View::Outline => {
+                let s = self.session.as_mut().expect("content() runs only with a session");
+                let loc_view = s.loc.as_ref().map(|l| LocView { results: &l.results, kinds: &l.kinds, lines: &l.lines, base: &s.nav });
+                let selected_rel = s.selected.as_deref().and_then(|p| p.strip_prefix(s.nav.as_slice()));
+                list::show(ui, node, &s.nav, &mut s.expanded, selected_rel, loc_view, &mut action);
+            }
+            View::Types if self.type_filter().is_some() => self.type_list(ui, pending.types, &mut action),
             View::Types | View::Largest => match &self.stats {
                 None if pending.stats => busy_center(ui, "Analyzing…"),
                 None => {}
@@ -555,7 +635,7 @@ impl App {
                     }
                     if self.view == View::Types {
                         if let Some(filter) = types::show_types(ui, s) {
-                            self.type_filter = Some(filter);
+                            self.set_type_filter(Some(filter));
                         }
                     } else {
                         let title = format!("{} largest files", s.top_files.len());
@@ -564,15 +644,15 @@ impl App {
                 }
             },
             View::Repos => {
-                let root = self.root.as_ref().expect("content() runs only with a scan");
-                let mut rows: Vec<repos::Row> = self
+                let session = self.s().expect("content() runs only with a session");
+                let mut rows: Vec<repos::Row> = session
                     .loc
                     .iter()
                     .flat_map(|s| s.repos.iter().map(move |r| (r, s.results.get(&r.path))))
                     .map(|(r, result)| repos::Row {
                         path: r.path.clone(),
                         name: if r.path.is_empty() {
-                            display_name(root, &self.root_path, true)
+                            display_name(&root, &session.root_path, true)
                         } else {
                             (1..=r.path.len()).filter_map(|k| root.get(&r.path[..k])).map(|n| n.name.as_str()).collect::<Vec<_>>().join("/")
                         },
@@ -583,7 +663,7 @@ impl App {
                     .collect();
                 let mut sort = self.repo_sort;
                 repos::sort_rows(&mut rows, sort);
-                repo_action = repos::show(ui, &rows, &mut sort, self.selected.as_deref());
+                repo_action = repos::show(ui, &rows, &mut sort, self.selected());
                 repo_sort = Some(sort);
             }
         }
@@ -591,12 +671,12 @@ impl App {
             self.repo_sort = sort;
         }
         match repo_action {
-            Some(repos::Action::Select(p)) => self.selected = Some(p),
+            Some(repos::Action::Select(p)) => self.set_selected(p),
             Some(repos::Action::Open(p)) => {
-                self.selected = Some(p.clone());
+                self.set_selected(p.clone());
                 self.navigate(p);
                 self.view = View::Sunburst;
-                self.type_filter = None;
+                self.set_type_filter(None);
             }
             None => {}
         }
@@ -631,7 +711,8 @@ impl eframe::App for App {
             .frame(theme::frame(theme::BAR, Margin::symmetric(14, 0)))
             .show(ctx, |ui| self.toolbar(ui));
 
-        if self.root.is_some() || self.scan.is_some() {
+        let main_area = self.main_area();
+        if self.session.is_some() || self.scan.is_some() {
             egui::TopBottomPanel::bottom("footer")
                 .exact_height(28.0)
                 .frame(theme::frame(theme::BAR, Margin::symmetric(16, 0)))
@@ -644,7 +725,7 @@ impl eframe::App for App {
             .frame(theme::frame(theme::SIDEBAR, Margin { left: 10, right: 10, top: 16, bottom: 14 }))
             .show(ctx, |ui| self.sidebar(ui));
 
-        if self.root.is_some() {
+        if main_area == MainArea::Session {
             egui::SidePanel::right("inspector")
                 .exact_width(300.0)
                 .resizable(false)
@@ -654,10 +735,9 @@ impl eframe::App for App {
 
         let mut action = Interaction::default();
         egui::CentralPanel::default().frame(theme::frame(theme::BG, Margin::same(16))).show(ctx, |ui| {
-            if self.root.is_none() {
-                self.empty_state(ui);
-            } else {
-                action = self.content(ui);
+            match main_area {
+                MainArea::Session => action = self.content(ui),
+                MainArea::Progress | MainArea::Empty => self.empty_state(ui),
             }
         });
         self.apply(action);
