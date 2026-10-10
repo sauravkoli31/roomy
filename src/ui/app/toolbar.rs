@@ -35,13 +35,12 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 self.search_field(ui);
-                if self.s().is_some() {
-                    let current = View::ALL.iter().position(|v| *v == self.view).unwrap_or(0);
-                    if let Some(i) = theme::segmented(ui, &View::LABELS, current) {
-                        self.view = View::ALL[i];
-                        self.set_type_filter(None);
-                        self.search.clear();
-                    }
+                // Shown dimmed and inert until there is a scan, so the header never reflows.
+                let current = View::ALL.iter().position(|v| *v == self.view).unwrap_or(0);
+                if let Some(i) = theme::segmented_enabled(ui, &View::LABELS, current, self.s().is_some()) {
+                    self.view = View::ALL[i];
+                    self.set_type_filter(None);
+                    self.search.clear();
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
@@ -54,7 +53,8 @@ impl App {
     fn breadcrumbs(&mut self, ui: &mut Ui) {
         let sep = |ui: &mut Ui| ui.label(RichText::new("/").font(theme::medium(12.5)).color(Color32::from_rgb(0x5E, 0x5E, 0x64)));
         if self.s().is_none() {
-            ui.label(RichText::new("Folder Size").font(theme::semibold(12.5)).color(theme::TEXT));
+            let title = self.scan.as_ref().map_or_else(|| "Folder Size".to_owned(), |a| super::tilde(&a.path));
+            ui.label(RichText::new(title).font(theme::semibold(12.5)).color(theme::TEXT));
             return;
         }
         // Folders above the scanned root are context only.

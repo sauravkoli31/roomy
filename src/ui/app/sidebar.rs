@@ -122,6 +122,11 @@ fn disk_card(ui: &mut Ui, vol: &Volume) -> egui::Response {
         theme::meter(p, Rect::from_min_size(rect.min + vec2(10.0, 32.0), vec2(rect.width() - 20.0, 4.0)), frac, color);
     }
     p.with_clip_rect(clip).text(rect.min + vec2(10.0, 50.0), Align2::LEFT_CENTER, detail, theme::mono(10.5), theme::TEXT_3);
+    if resp.hovered() {
+        let button = Rect::from_min_size(pos2(rect.max.x - 52.0, rect.min.y + 8.0), vec2(44.0, 20.0));
+        p.rect(button, 5, theme::ACCENT, Stroke::NONE, egui::StrokeKind::Inside);
+        p.text(button.center(), Align2::CENTER_CENTER, "Scan", theme::medium(11.0), Color32::WHITE);
+    }
     resp.on_hover_text(format!("Scan {}", vol.mount.display()))
 }
 
@@ -129,13 +134,13 @@ fn sidebar_row(ui: &mut Ui, icon: Icon, label: &str, trailing: Option<&str>, act
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     let p = ui.painter();
     if active {
-        p.rect_filled(rect, 6, theme::ACCENT);
+        p.rect_filled(rect, 6, theme::RAISED);
     } else if resp.hovered() {
         p.rect_filled(rect, 6, theme::CONTROL);
     }
-    let (fg, fg2) = if active { (Color32::WHITE, Color32::WHITE) } else { (Color32::from_rgb(0xD4, 0xD4, 0xD8), theme::TEXT_4) };
+    let (fg, fg2) = if active { (theme::TEXT, theme::TEXT_3) } else { (Color32::from_rgb(0xD4, 0xD4, 0xD8), theme::TEXT_4) };
     let icon_rect = Rect::from_min_size(pos2(rect.min.x + 10.0, rect.center().y - 8.0), vec2(16.0, 16.0));
-    theme::draw_icon(p, icon_rect, icon, if active { Color32::WHITE } else { theme::TEXT_4 });
+    theme::draw_icon(p, icon_rect, icon, if active { theme::ACCENT } else { theme::TEXT_4 });
     let mut right = rect.max.x - 10.0;
     if let Some(t) = trailing {
         let r = p.text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, t, theme::mono(11.0), fg2);

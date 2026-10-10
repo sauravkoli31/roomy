@@ -195,6 +195,11 @@ pub fn glow_progress(ui: &mut Ui, rect: Rect, fraction: Option<f32>, time: f64) 
 
 /// Segmented control. Returns the newly picked index, if any.
 pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
+    segmented_enabled(ui, labels, selected, true)
+}
+
+/// Segmented control that can be dimmed and made inert while there is nothing to switch.
+pub fn segmented_enabled(ui: &mut Ui, labels: &[&str], selected: usize, enabled: bool) -> Option<usize> {
     let font = medium(12.0);
     let widths: Vec<f32> = labels
         .iter()
@@ -207,15 +212,16 @@ pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize>
     let mut picked = None;
     for (i, (label, w)) in labels.iter().zip(&widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, outer.min.y + 2.0), vec2(*w, outer.height() - 4.0));
-        let resp = ui.interact(r, ui.id().with(("seg", i)), Sense::click());
+        let resp = ui.interact(r, ui.id().with(("seg", i)), if enabled { Sense::click() } else { Sense::hover() });
         let on = i == selected;
         if on {
             ui.painter().rect_filled(r, 5, RAISED);
-        } else if resp.hovered() {
+        } else if enabled && resp.hovered() {
             ui.painter().rect_filled(r, 5, Color32::from_rgb(0x2A, 0x2A, 0x2D));
         }
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font.clone(), if on { Color32::WHITE } else { TEXT_2 });
-        if resp.clicked() {
+        let color = if !enabled { Color32::from_rgb(0x5E, 0x5E, 0x64) } else if on { Color32::WHITE } else { TEXT_2 };
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font.clone(), color);
+        if enabled && resp.clicked() {
             picked = Some(i);
         }
         x += w + 2.0;
@@ -297,10 +303,12 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             painter.circle_filled(p(11.0, 8.0), 0.9 * s, color);
         }
         Icon::External => {
-            // Drive body with a connector plug on top.
-            painter.rect_stroke(Rect::from_min_max(p(3.0, 6.0), p(13.0, 14.0)), 2.0 * s, stroke, StrokeKind::Middle);
-            painter.rect_stroke(Rect::from_min_max(p(6.0, 2.5), p(10.0, 6.0)), 0.8 * s, stroke, StrokeKind::Middle);
-            painter.circle_filled(p(10.5, 11.5), 0.9 * s, color);
+            // Drive case with two feet, a slot line and an activity light.
+            painter.rect_stroke(Rect::from_min_max(p(1.5, 4.5), p(14.5, 11.5)), 2.0 * s, stroke, StrokeKind::Middle);
+            line(vec![p(4.5, 11.5), p(4.5, 13.5)]);
+            line(vec![p(11.5, 11.5), p(11.5, 13.5)]);
+            line(vec![p(4.5, 8.0), p(8.5, 8.0)]);
+            painter.circle_filled(p(11.5, 8.0), 1.0 * s, color);
         }
         Icon::Network => {
             // Globe: outline, equator and one meridian.

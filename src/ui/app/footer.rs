@@ -15,18 +15,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 16.0;
             if let Some(active) = &self.scan {
                 let p = &active.progress;
-                let a = &active.anim;
-                let secs = active.started.elapsed().as_secs_f64();
-                let pct = if active.total.is_some() { format!(" · {}%", a.percent()) } else { String::new() };
-                ui.add(egui::Spinner::new().size(12.0).color(theme::ACCENT));
-                ui.label(dim(format!(
-                    "Scanning {} · {} files · {}{pct}",
-                    tilde(&active.path),
-                    format_count(a.files.round() as u64),
-                    format_size(a.bytes.round() as u64)
-                )));
-                ui.label(dim(format!("{secs:.1} s")));
-                ui.label(dim(format_rate(a.file_rate.round() as u64, a.byte_rate.round() as u64, 1.0)).color(theme::TEXT_2));
+                ui.label(dim(format!("Scanning {}", tilde(&active.path))));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let stop = ui.add(egui::Label::new(dim("Stop".into()).color(theme::TEXT)).sense(Sense::click()));
                     if stop.on_hover_text("Stop and keep what was scanned").clicked() {
@@ -82,8 +71,6 @@ impl App {
                 let p = &active.progress;
                 let a = &active.anim;
                 let (files, bytes) = (a.files.round() as u64, a.bytes.round() as u64);
-                ui.add(egui::Spinner::new().size(28.0).color(theme::ACCENT));
-                ui.add_space(12.0);
                 ui.label(RichText::new(format!("Scanning {}", tilde(&active.path))).font(theme::semibold(20.0)).color(theme::TEXT));
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("{} files · {}", format_count(files), format_size(bytes))).font(theme::mono(13.0)).color(theme::TEXT_2));
@@ -104,12 +91,20 @@ impl App {
                 }
             } else {
                 ui.label(RichText::new("See where your disk space went").font(theme::semibold(24.0)).color(theme::TEXT));
-                ui.add_space(6.0);
-                ui.label(RichText::new("Choose a folder or a disk on the left, or drop a folder onto this window.").color(theme::TEXT_3));
-                ui.add_space(18.0);
-                if theme::primary_button(ui, "Scan folder…", vec2(160.0, 36.0)).clicked() {
+                ui.add_space(20.0);
+                let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
+                if theme::primary_button(ui, "Scan your Home folder", vec2(200.0, 36.0)).clicked() {
+                    if let Some(home) = home {
+                        self.open_location(home, ui.ctx());
+                    }
+                }
+                ui.add_space(10.0);
+                let choose = ui.add(egui::Label::new(RichText::new("Choose Folder…").color(theme::ACCENT)).sense(Sense::click()));
+                if choose.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.pick_and_scan(ui.ctx());
                 }
+                ui.add_space(14.0);
+                ui.label(RichText::new("or drop a folder anywhere").size(12.0).color(theme::TEXT_4));
             }
         });
     }
