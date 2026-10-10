@@ -180,6 +180,7 @@ pub struct App {
     /// Animation for the most recent change of folder.
     anim: Option<Transition>,
     repo_sort: repos::Sort,
+    outline_sort: list::OutlineSort,
 }
 
 impl App {
@@ -213,6 +214,7 @@ impl App {
             error: None,
             anim: None,
             repo_sort: repos::Sort::default(),
+            outline_sort: list::OutlineSort::default(),
         };
         if let Some(path) = initial {
             app.start_scan(path, &cc.egui_ctx);
@@ -640,10 +642,12 @@ impl App {
                 treemap::show(ui, node, self.color_mode, zoom, loc_view, &mut action);
             }
             View::Outline => {
+                let mut sort = self.outline_sort;
                 let Some(s) = self.s_mut() else { return action };
                 let loc_view = s.loc.as_ref().map(|l| LocView { results: &l.results, kinds: &l.kinds, lines: &l.lines, base: &s.nav });
                 let selected_rel = s.selected.as_deref().and_then(|p| p.strip_prefix(s.nav.as_slice()));
-                list::show(ui, node, &s.nav, &mut s.expanded, selected_rel, loc_view, &mut action);
+                list::show(ui, node, &s.nav, &mut s.expanded, selected_rel, loc_view, &mut sort, &mut action);
+                self.outline_sort = sort;
             }
             View::Types if self.type_filter().is_some() => self.type_list(ui, pending.types, &mut action),
             View::Types | View::Largest => match &self.stats {
