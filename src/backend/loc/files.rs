@@ -6,36 +6,52 @@ use std::sync::OnceLock;
 
 use super::cancelled;
 
-/// Whether running `git` is safe and possible, checked once per process. On macOS `/usr/bin/git` is
-/// a shim that pops up the Command Line Tools installer, so it only counts when the tools are
-/// installed or some other git is on PATH.
-fn git_usable() -> bool {
-    static USABLE: OnceLock<bool> = OnceLock::new();
-    *USABLE.get_or_init(|| {
+/// The git to run, resolved once per process; `None` when git is unusable. On macOS `/usr/bin/git`
+/// is a shim that pops up the Command Line Tools installer, so plain `git` is only used when the
+/// tools are installed; otherwise the first non-shim git on PATH is run by absolute path.
+fn git_program() -> Option<&'static Path> {
+    static GIT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    GIT.get_or_init(|| {
         let succeeds = |program: &str, arg: &str| {
             Command::new(program).arg(arg).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
         };
         if cfg!(target_os = "macos") {
-            succeeds("xcode-select", "-p") || non_shim_git_on_path()
+            if succeeds("xcode-select", "-p") {
+                Some(PathBuf::from("git"))
+            } else {
+                non_shim_git_on_path()
+            }
         } else {
-            succeeds("git", "--version")
+            succeeds("git", "--version").then(|| PathBuf::from("git"))
         }
     })
+    .as_deref()
 }
 
-fn non_shim_git_on_path() -> bool {
-    let Some(path) = std::env::var_os("PATH") else { return false };
-    std::env::split_paths(&path).map(|d| d.join("git")).any(|g| g.is_file() && g != Path::new("/usr/bin/git"))
+fn non_shim_git_on_path() -> Option<PathBuf> {
+    let shim = std::fs::canonicalize("/usr/bin/git").ok();
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path).map(|d| d.join("git")).find(|g| is_executable(g) && std::fs::canonicalize(g).ok() != shim)
+}
+
+fn is_executable(p: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(p) else { return false };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.is_file() && meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        meta.is_file()
+    }
 }
 
 /// Tracked files plus untracked files git doesn't ignore, straight from git. Tracked files count
 /// even when a `.gitignore` pattern matches them (e.g. a venv's `*`). `None` when git is missing
 /// or `dir` is not a work tree.
 pub(super) fn git_files(dir: &Path, nested: &[PathBuf]) -> Option<Vec<PathBuf>> {
-    if !git_usable() {
-        return None;
-    }
-    let out = Command::new("git")
+    let out = Command::new(git_program()?)
         // Counting must never write to scanned repos (e.g. refreshing the index).
         .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-C")
