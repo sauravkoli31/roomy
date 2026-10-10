@@ -31,7 +31,8 @@ fn git_program() -> Option<&'static Path> {
 fn non_shim_git_on_path() -> Option<PathBuf> {
     let shim = std::fs::canonicalize("/usr/bin/git").ok();
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join("git")).find(|g| is_executable(g) && std::fs::canonicalize(g).ok() != shim)
+    // Empty and relative entries would resolve against the cwd (or re-resolve "git" via PATH), so skip them.
+    std::env::split_paths(&path).filter(|d| d.is_absolute()).map(|d| d.join("git")).find(|g| is_executable(g) && std::fs::canonicalize(g).ok() != shim)
 }
 
 fn is_executable(p: &Path) -> bool {
