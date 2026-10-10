@@ -20,16 +20,22 @@ use crate::ui::views::{list, path_list, repos, sunburst, treemap, types, Interac
 
 mod footer;
 mod inspector;
+mod jobs;
 mod nav;
 mod sidebar;
 mod toolbar;
 
+use jobs::Jobs;
 use sidebar::load_places;
 
 const MAX_RECENT: usize = 6;
+/// Search starts this long after the last change of the query.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 
 /// Search results cached for (folder, query): paths relative to that folder with sizes.
-type SearchCache = (Vec<usize>, String, Vec<(Vec<usize>, u64)>);
+type SearchCache = (Vec<usize>, String, Matches);
+/// Index paths relative to the searched folder, with sizes, largest first.
+type Matches = Vec<(Vec<usize>, u64)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum View {
@@ -115,7 +121,7 @@ pub struct App {
     volumes: Vec<Volume>,
     places: Vec<(Icon, &'static str, PathBuf)>,
     recent: Vec<(PathBuf, u64)>,
-    root: Option<Node>,
+    root: Option<Arc<Node>>,
     root_path: PathBuf,
     summary: Option<Summary>,
     /// Absolute index path from `root` to the folder being viewed.
@@ -128,8 +134,12 @@ pub struct App {
     hovered: Option<Vec<usize>>,
     expanded: HashSet<Vec<usize>>,
     stats: Option<(Vec<usize>, Stats)>,
+    stats_jobs: Jobs<Vec<usize>, Option<Stats>>,
     search: String,
+    /// The trimmed query and when it last changed, for the search debounce.
+    query_changed: (String, Instant),
     search_results: Option<SearchCache>,
+    search_jobs: Jobs<(Vec<usize>, String), Option<Matches>>,
     view: View,
     color_mode: ColorMode,
     scan: Option<ActiveScan>,
@@ -157,8 +167,11 @@ impl App {
             hovered: None,
             expanded: HashSet::new(),
             stats: None,
+            stats_jobs: Jobs::new(cc.egui_ctx.clone()),
             search: String::new(),
+            query_changed: (String::new(), Instant::now()),
             search_results: None,
+            search_jobs: Jobs::new(cc.egui_ctx.clone()),
             view: View::Sunburst,
             color_mode: ColorMode::Size,
             scan: None,
@@ -202,7 +215,7 @@ impl App {
                 self.recent.insert(0, (path.clone(), root.size));
                 self.recent.truncate(MAX_RECENT);
                 self.root_path = path;
-                self.root = Some(root);
+                self.root = Some(Arc::new(root));
                 self.summary = Some(Summary { elapsed, errors, cancelled });
                 self.nav.clear();
                 self.back.clear();
@@ -211,7 +224,9 @@ impl App {
                 self.hovered = None;
                 self.expanded.clear();
                 self.stats = None;
+                self.stats_jobs.clear();
                 self.search_results = None;
+                self.search_jobs.clear();
                 self.anim = None;
                 self.scan = None;
                 self.start_loc(ctx);
@@ -245,6 +260,65 @@ impl App {
         if let Some(state) = &mut self.loc {
             state.drain();
         }
+    }
+
+    fn poll_jobs(&mut self) {
+        if let Some((nav, Some(stats))) = self.stats_jobs.poll() {
+            self.stats = Some((nav, stats));
+        }
+        if let Some(((nav, query), Some(results))) = self.search_jobs.poll() {
+            self.search_results = Some((nav, query, results));
+        }
+    }
+
+    /// Start search and stats jobs for the current folder when the shown results are for
+    /// something else.
+    fn request_jobs(&mut self, ctx: &egui::Context, query: &str) -> Pending {
+        let mut pending = Pending::default();
+        let Some(root) = self.root.clone() else { return pending };
+        if self.query_changed.0 != query {
+            self.query_changed = (query.to_owned(), Instant::now());
+        }
+
+        let key = (self.nav.clone(), query.to_owned());
+        if query.is_empty() || self.search_results.as_ref().is_some_and(|(n, q, _)| *n == key.0 && *q == key.1) {
+            self.search_jobs.clear();
+        } else if self.search_jobs.requested(&key) {
+            pending.search = self.search_jobs.pending();
+        } else {
+            let wait = SEARCH_DEBOUNCE.saturating_sub(self.query_changed.1.elapsed());
+            if wait.is_zero() {
+                let root = root.clone();
+                let (nav, query) = key.clone();
+                self.search_jobs.request(key, move || root.get(&nav).map(|cur| search::search(cur, &query)));
+            } else {
+                ctx.request_repaint_after(wait);
+            }
+            pending.search = true;
+        }
+
+        if matches!(self.view, View::Types | View::Largest) {
+            if self.stats.as_ref().is_some_and(|(p, _)| *p == self.nav) {
+                self.stats_jobs.clear();
+            } else {
+                if !self.stats_jobs.requested(&self.nav) {
+                    let nav = self.nav.clone();
+                    self.stats_jobs.request(nav.clone(), move || root.get(&nav).map(Stats::compute));
+                }
+                pending.stats = self.stats_jobs.pending();
+            }
+        }
+        pending
+    }
+
+    /// A ranked list computed for the folder `base`. One kept from another folder while this
+    /// folder's list is computed is shown read-only, since its paths are relative to that folder.
+    fn ranked_list(&self, ui: &mut Ui, base: &[usize], title: &str, items: &[(Vec<usize>, u64)], action: &mut Interaction) {
+        let Some(node) = self.node(base) else { return };
+        let selected = self.selected.as_deref().and_then(|s| s.strip_prefix(base));
+        let mut ignored = Interaction::default();
+        let out = if base == self.nav.as_slice() { action } else { &mut ignored };
+        path_list::show_path_list(ui, node, title, items, selected, out);
     }
 
     fn node(&self, abs: &[usize]) -> Option<&Node> {
@@ -312,19 +386,7 @@ impl App {
     fn content(&mut self, ui: &mut Ui) -> Interaction {
         let mut action = Interaction::default();
         let query = self.search.trim().to_owned();
-        if !query.is_empty() {
-            let stale = self.search_results.as_ref().is_none_or(|(n, q, _)| *n != self.nav || *q != query);
-            if stale {
-                if let Some(cur) = self.node(&self.nav) {
-                    self.search_results = Some((self.nav.clone(), query.clone(), search::search(cur, &query)));
-                }
-            }
-        }
-        if matches!(self.view, View::Types | View::Largest) && self.stats.as_ref().is_none_or(|(p, _)| *p != self.nav) {
-            if let Some(cur) = self.node(&self.nav) {
-                self.stats = Some((self.nav.clone(), Stats::compute(cur)));
-            }
-        }
+        let pending = self.request_jobs(ui.ctx(), &query);
 
         // While a zoom runs, the chart views draw the shallower folder and zoom towards the deeper one;
         // every other view fades in.
@@ -346,13 +408,17 @@ impl App {
         let selected_rel = self.selected.as_deref().and_then(|s| s.strip_prefix(self.nav.as_slice()));
 
         if !query.is_empty() {
-            if let Some((_, _, results)) = &self.search_results {
+            if pending.search {
+                busy_row(ui, "Searching…");
+            }
+            // While a search runs this is the previous result, so its title names its own query.
+            if let Some((base, query, results)) = &self.search_results {
                 let title = if results.len() >= 500 {
                     format!("Largest 500 matches for “{query}”")
                 } else {
                     format!("{} matches for “{query}”", format_count(results.len() as u64))
                 };
-                path_list::show_path_list(ui, node, &title, results, selected_rel, &mut action);
+                self.ranked_list(ui, base, &title, results, &mut action);
             }
             return action;
         }
@@ -373,17 +439,21 @@ impl App {
                 treemap::show(ui, node, self.color_mode, zoom, loc_view, &mut action);
             }
             View::Outline => list::show(ui, node, &self.nav, &mut self.expanded, selected_rel, loc_view, &mut action),
-            View::Types => {
-                if let Some((_, s)) = &self.stats {
-                    types::show_types(ui, s);
+            View::Types | View::Largest => match &self.stats {
+                None if pending.stats => busy_center(ui, "Analyzing…"),
+                None => {}
+                Some((base, s)) => {
+                    if pending.stats {
+                        busy_row(ui, "Analyzing…");
+                    }
+                    if self.view == View::Types {
+                        types::show_types(ui, s);
+                    } else {
+                        let title = format!("{} largest files", s.top_files.len());
+                        self.ranked_list(ui, base, &title, &s.top_files, &mut action);
+                    }
                 }
-            }
-            View::Largest => {
-                if let Some((_, s)) = &self.stats {
-                    let title = format!("{} largest files", s.top_files.len());
-                    path_list::show_path_list(ui, node, &title, &s.top_files, selected_rel, &mut action);
-                }
-            }
+            },
             View::Repos => {
                 let root = self.root.as_ref().expect("content() runs only with a scan");
                 let mut rows: Vec<repos::Row> = self
@@ -428,6 +498,7 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_scan(ctx);
         self.poll_loc();
+        self.poll_jobs();
 
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {
@@ -481,6 +552,30 @@ impl eframe::App for App {
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
+
+/// Which background results the content area is waiting for.
+#[derive(Default)]
+struct Pending {
+    search: bool,
+    stats: bool,
+}
+
+/// A spinner row above a list whose previous result stays visible while a new one is computed.
+fn busy_row(ui: &mut Ui, label: &str) {
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(RichText::new(label).color(theme::TEXT_3));
+    });
+}
+
+/// A spinner in the middle of an area that has nothing to show yet.
+fn busy_center(ui: &mut Ui, label: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() / 2.0 - 24.0).max(0.0));
+        ui.spinner();
+        ui.label(RichText::new(label).color(theme::TEXT_3));
+    });
+}
 
 fn search_id() -> egui::Id {
     egui::Id::new("search-field")
