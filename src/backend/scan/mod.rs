@@ -36,7 +36,6 @@ pub struct Progress {
     pub bytes: AtomicU64,
     pub errors: AtomicU64,
     pub cancel: AtomicBool,
-    pub current: Mutex<String>,
 }
 
 pub enum ScanResult {
@@ -128,9 +127,6 @@ impl Scanner {
             return node;
         }
         self.progress.dirs.fetch_add(1, Ordering::Relaxed);
-        if let Ok(mut current) = self.progress.current.try_lock() {
-            *current = path.display().to_string();
-        }
 
         let mut listing = Listing::default();
         if !self.list(path, &mut node, &mut listing) {

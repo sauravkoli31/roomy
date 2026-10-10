@@ -5,7 +5,7 @@ A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with [egu
 ## Features
 
 - Scan any folder (picker, Home button, drag-and-drop, or `folder-size <path>`) or a whole disk from the sidebar
-- Parallel scanning (rayon) with live progress and a Stop button that keeps partial results
+- Parallel scanning (rayon) with live progress (a progress bar with percentage and time left when the size is known) and a Stop button that keeps partial results
 - Counts allocated size on disk and counts hard-linked files only once
 - Views:
   - **Sunburst**: radial chart, one ring per folder level; click a wedge to zoom in, click the centre to go up

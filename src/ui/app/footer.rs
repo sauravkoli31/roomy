@@ -1,10 +1,10 @@
-use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use eframe::egui::{self, vec2, Align, Layout, RichText, Sense, Ui};
 
 use super::{tilde, App};
 use crate::ui::format::{footer_text, format_count, format_rate, format_size};
+use crate::ui::progress::eta_line;
 use crate::ui::theme;
 
 impl App {
@@ -14,12 +14,18 @@ impl App {
             ui.spacing_mut().item_spacing.x = 16.0;
             if let Some(active) = &self.scan {
                 let p = &active.progress;
-                let (files, bytes) = (p.files.load(Ordering::Relaxed), p.bytes.load(Ordering::Relaxed));
+                let a = &active.anim;
                 let secs = active.started.elapsed().as_secs_f64();
+                let pct = if active.total.is_some() { format!(" · {}%", a.percent()) } else { String::new() };
                 ui.add(egui::Spinner::new().size(12.0).color(theme::ACCENT));
-                ui.label(dim(format!("Scanning {} · {} files · {}", tilde(&active.path), format_count(files), format_size(bytes))));
+                ui.label(dim(format!(
+                    "Scanning {} · {} files · {}{pct}",
+                    tilde(&active.path),
+                    format_count(a.files.round() as u64),
+                    format_size(a.bytes.round() as u64)
+                )));
                 ui.label(dim(format!("{secs:.1} s")));
-                ui.label(dim(format_rate(files, bytes, secs)).color(theme::TEXT_2));
+                ui.label(dim(format_rate(a.file_rate.round() as u64, a.byte_rate.round() as u64, 1.0)).color(theme::TEXT_2));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let stop = ui.add(egui::Label::new(dim("Stop".into()).color(theme::TEXT)).sense(Sense::click()));
                     if stop.on_hover_text("Stop and keep what was scanned").clicked() {
@@ -60,16 +66,27 @@ impl App {
             ui.add_space((ui.available_height() * 0.5 - 90.0).max(0.0));
             if let Some(active) = &self.scan {
                 let p = &active.progress;
-                let (files, bytes) = (p.files.load(Ordering::Relaxed), p.bytes.load(Ordering::Relaxed));
+                let a = &active.anim;
+                let (files, bytes) = (a.files.round() as u64, a.bytes.round() as u64);
                 ui.add(egui::Spinner::new().size(28.0).color(theme::ACCENT));
                 ui.add_space(12.0);
                 ui.label(RichText::new(format!("Scanning {}", tilde(&active.path))).font(theme::semibold(20.0)).color(theme::TEXT));
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("{} files · {}", format_count(files), format_size(bytes))).font(theme::mono(13.0)).color(theme::TEXT_2));
-                ui.label(RichText::new(format_rate(files, bytes, active.started.elapsed().as_secs_f64())).font(theme::mono(12.0)).color(theme::TEXT_3));
-                if let Ok(current) = p.current.try_lock() {
+                ui.label(RichText::new(format_rate(a.file_rate.round() as u64, a.byte_rate.round() as u64, 1.0)).font(theme::mono(12.0)).color(theme::TEXT_3));
+                ui.add_space(14.0);
+                let width = ui.available_width().min(520.0);
+                let (rect, _) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
+                let fraction = active.total.map(|_| a.fraction as f32);
+                theme::glow_progress(ui, rect, fraction, ui.input(|i| i.time));
+                if let Some(total) = active.total {
+                    let secs = active.started.elapsed().as_secs_f64();
+                    let text = match eta_line(&a.eta, p.bytes.load(Ordering::Relaxed), total, secs) {
+                        Some(eta) => format!("{}% · {eta}", a.percent()),
+                        None => format!("{}%", a.percent()),
+                    };
                     ui.add_space(8.0);
-                    ui.add(egui::Label::new(RichText::new(tilde(Path::new(current.as_str()))).size(11.0).color(theme::TEXT_4)).truncate());
+                    ui.label(RichText::new(text).font(theme::mono(12.0)).color(theme::TEXT_3));
                 }
             } else {
                 ui.label(RichText::new("See where your disk space went").font(theme::semibold(24.0)).color(theme::TEXT));

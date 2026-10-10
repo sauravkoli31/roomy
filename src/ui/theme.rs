@@ -165,6 +165,34 @@ pub fn meter(painter: &Painter, rect: Rect, frac: f32, color: Color32) {
     }
 }
 
+/// Rounded progress bar with a soft accent glow. `fraction` None draws an indeterminate segment
+/// sweeping back and forth; `time` is the UI clock in seconds.
+pub fn glow_progress(ui: &mut Ui, rect: Rect, fraction: Option<f32>, time: f64) {
+    const SWEEP_SECS: f64 = 1.6;
+    let painter = ui.painter();
+    let r = (rect.height() / 2.0).round() as u8;
+    painter.rect_filled(rect, r, RAISED);
+    let fill = match fraction {
+        Some(f) => {
+            let mut fill = rect;
+            fill.set_width(rect.width() * f.clamp(0.0, 1.0));
+            fill
+        }
+        None => {
+            let phase = (time / SWEEP_SECS).rem_euclid(2.0);
+            let t = if phase < 1.0 { phase } else { 2.0 - phase } as f32;
+            let eased = t * t * (3.0 - 2.0 * t);
+            let w = rect.width() * 0.3;
+            Rect::from_min_size(pos2(rect.left() + (rect.width() - w) * eased, rect.top()), vec2(w, rect.height()))
+        }
+    };
+    if fill.width() > 0.5 {
+        let halo = Shadow { offset: [0, 0], blur: 14, spread: 1, color: ACCENT.gamma_multiply(0.25) };
+        painter.add(halo.as_shape(fill, r));
+        painter.rect_filled(fill, r, ACCENT);
+    }
+}
+
 /// Segmented control. Returns the newly picked index, if any.
 pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
     let font = medium(12.5);

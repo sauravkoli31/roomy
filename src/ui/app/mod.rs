@@ -15,6 +15,7 @@ use crate::backend::platform::{load_volumes, Volume};
 use crate::backend::scan::{self, Progress, ScanResult};
 use crate::ui::anim::{Kind, Transition};
 use crate::ui::format::{format_count, format_files, format_size};
+use crate::ui::progress::{scan_total, ScanAnim};
 use crate::ui::theme::{self, Icon};
 use crate::ui::views::treemap::ColorMode;
 use crate::ui::views::{list, path_list, repos, sunburst, treemap, types, Interaction, LocView, Zoom};
@@ -60,6 +61,11 @@ struct ActiveScan {
     progress: Arc<Progress>,
     rx: mpsc::Receiver<ScanResult>,
     started: Instant,
+    /// Bytes expected, from the disk's used space or an earlier scan; fixed when the scan starts.
+    total: Option<u64>,
+    /// Numbers gliding towards the live counters, and when they last moved.
+    anim: ScanAnim,
+    last_frame: Instant,
 }
 
 struct Summary {
@@ -215,7 +221,9 @@ impl App {
         let ctx = ctx.clone();
         let rx = scan::spawn(path.clone(), progress.clone(), move || ctx.request_repaint());
         self.error = None;
-        self.scan = Some(ActiveScan { path, progress, rx, started: Instant::now() });
+        let total = scan_total(&path, &self.volumes, &self.recent);
+        let now = Instant::now();
+        self.scan = Some(ActiveScan { path, progress, rx, started: now, total, anim: ScanAnim::new(), last_frame: now });
     }
 
     fn pick_and_scan(&mut self, ctx: &egui::Context) {
@@ -225,7 +233,13 @@ impl App {
     }
 
     fn poll_scan(&mut self, ctx: &egui::Context) {
-        let Some(active) = &self.scan else { return };
+        let Some(active) = &mut self.scan else { return };
+        let now = Instant::now();
+        let dt = now.duration_since(active.last_frame).as_secs_f64();
+        active.last_frame = now;
+        let p = &active.progress;
+        let (files, bytes) = (p.files.load(Ordering::Relaxed), p.bytes.load(Ordering::Relaxed));
+        active.anim.step(files, bytes, active.total, active.started.elapsed().as_secs_f64(), dt);
         match active.rx.try_recv() {
             Ok(ScanResult::Done { root, elapsed, errors, cancelled }) => {
                 let path = active.path.clone();
@@ -256,7 +270,7 @@ impl App {
                 self.error = Some(msg);
                 self.scan = None;
             }
-            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            Err(mpsc::TryRecvError::Empty) => ctx.request_repaint(),
             Err(mpsc::TryRecvError::Disconnected) => self.scan = None,
         }
     }
