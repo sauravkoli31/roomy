@@ -84,6 +84,7 @@ fn pool() -> &'static rayon::ThreadPool {
         rayon::ThreadPoolBuilder::new()
             .num_threads((cores / 2).max(1))
             .thread_name(|i| format!("loc-{i}"))
+            .panic_handler(|_| {}) // backstop: rayon aborts the process on an unhandled spawn panic
             .build()
             .expect("loc thread pool")
     })
