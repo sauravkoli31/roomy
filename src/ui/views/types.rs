@@ -4,7 +4,7 @@ use crate::backend::analysis::stats::Stats;
 use crate::backend::analysis::type_files::TypeFilter;
 use crate::backend::filetype::Category;
 use crate::ui::colors::CategoryColor;
-use crate::ui::format::{format_count, format_size};
+use crate::ui::format::{format_count, format_files, format_size};
 
 /// The breakdown by type; returns the category or extension that was clicked.
 pub fn show_types(ui: &mut Ui, stats: &Stats) -> Option<TypeFilter> {
@@ -36,7 +36,7 @@ pub fn show_types(ui: &mut Ui, stats: &Stats) -> Option<TypeFilter> {
         if resp.clicked() {
             clicked = Some(TypeFilter::Category(cat));
         }
-        resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_at_pointer(format!("{}\n{} in {} files", cat.label(), format_size(bytes), format_count(files)));
+        resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text_at_pointer(format!("{}\n{} in {}", cat.label(), format_size(bytes), format_files(files)));
     }
 
     ui.add_space(8.0);
@@ -86,7 +86,7 @@ pub fn show_types(ui: &mut Ui, stats: &Stats) -> Option<TypeFilter> {
                 p.text(pos2(r.min.x, r.center().y), Align2::LEFT_CENTER, if ext.starts_with('(') { ext.clone() } else { format!(".{ext}") }, FontId::monospace(12.0), ui.visuals().strong_text_color());
                 p.rect_filled(bar, 2.0, Category::of(&format!("x.{ext}"), false).color());
                 p.text(pos2(r.max.x - 100.0, r.center().y), Align2::RIGHT_CENTER, format_size(*bytes), FontId::proportional(12.0), ui.visuals().text_color());
-                p.text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, format!("{} files", format_count(*files)), FontId::proportional(11.0), ui.visuals().weak_text_color());
+                p.text(pos2(r.max.x, r.center().y), Align2::RIGHT_CENTER, format_files(*files), FontId::proportional(11.0), ui.visuals().weak_text_color());
             }
         });
     });

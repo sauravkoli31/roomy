@@ -14,7 +14,7 @@ use crate::backend::model::Node;
 use crate::backend::platform::{load_volumes, Volume};
 use crate::backend::scan::{self, Progress, ScanResult};
 use crate::ui::anim::{Kind, Transition};
-use crate::ui::format::{format_count, format_size};
+use crate::ui::format::{format_count, format_files, format_size};
 use crate::ui::theme::{self, Icon};
 use crate::ui::views::treemap::ColorMode;
 use crate::ui::views::{list, path_list, repos, sunburst, treemap, types, Interaction, LocView, Zoom};
@@ -371,7 +371,8 @@ impl App {
             self.type_filter = None;
             return;
         }
-        match &self.type_files {
+        // A list kept for another type is not shown while this type's list is computed.
+        match self.type_files.as_ref().filter(|(_, f, _)| Some(f) == self.type_filter.as_ref()) {
             None if pending => busy_center(ui, "Analyzing…"),
             None => {}
             Some((base, filter, found)) => {
@@ -700,7 +701,7 @@ fn back_action(type_list_open: bool) -> BackAction {
 
 /// "{type} · {N} files · {size} in {folder}", plus a note when only the largest are listed.
 fn type_list_title(label: &str, files: u64, bytes: u64, folder: &str, capped: bool) -> String {
-    let mut title = format!("{label} · {} files · {} in {folder}", format_count(files), format_size(bytes));
+    let mut title = format!("{label} · {} · {} in {folder}", format_files(files), format_size(bytes));
     if capped {
         title.push_str(" · largest 500 shown");
     }
@@ -791,6 +792,7 @@ mod tests {
     fn type_list_title_names_type_count_size_and_folder() {
         assert_eq!(type_list_title(".mp4", 3, 2048, "Movies", false), "\u{2e}mp4 · 3 files · 2.05 KB in Movies");
         assert!(type_list_title("Video", 1500, 0, "x", true).ends_with(" · largest 500 shown"));
+        assert_eq!(type_list_title("Video", 1, 5, "x", false), "Video · 1 file · 5 B in x");
         assert!(!type_list_title("Video", 3, 0, "x", false).contains("largest"));
     }
 }

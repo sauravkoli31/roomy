@@ -78,6 +78,11 @@ pub fn format_date_long(secs: i64) -> String {
 }
 
 /// Throughput such as `142,276 files/s · 5.26 GB/s`.
+/// `1 file`, `3 files`.
+pub fn format_files(n: u64) -> String {
+    format!("{} {}", format_count(n), if n == 1 { "file" } else { "files" })
+}
+
 pub fn format_rate(files: u64, bytes: u64, secs: f64) -> String {
     if secs <= 0.0 {
         return String::new();
@@ -160,6 +165,9 @@ mod tests {
     fn formats() {
         assert_eq!(format_size(999), "999 B");
         assert_eq!(format_size(47_300_000_000), "47.3 GB");
+        assert_eq!(format_files(1), "1 file");
+        assert_eq!(format_files(0), "0 files");
+        assert_eq!(format_files(1_500), "1,500 files");
         assert_eq!(format_count(1_280_484), "1,280,484");
         assert_eq!(format_date(1_790_467_200), "2026-09-27");
         assert_eq!(format_date_long(1_790_467_200), "27 Sep 2026");
