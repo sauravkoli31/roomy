@@ -93,6 +93,9 @@ pub fn install(ctx: &egui::Context) {
         style.spacing.item_spacing = vec2(8.0, 6.0);
         style.spacing.button_padding = vec2(10.0, 5.0);
         style.spacing.interact_size.y = 26.0;
+        // Hover cards and tooltips appear immediately and follow the pointer.
+        style.interaction.tooltip_delay = 0.0;
+        style.interaction.show_tooltips_only_when_still = false;
 
         let v = &mut style.visuals;
         v.dark_mode = true;

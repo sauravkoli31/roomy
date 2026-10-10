@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Key, Layout, Margin, Modifiers, Rect, RichText, Sense, Stroke, Ui};
 
+use crate::anim::{Kind, Transition};
 use crate::model::Node;
 use crate::scan::{self, Progress, ScanResult};
 use crate::theme::{self, Icon};
 use crate::util::{format_count, format_date_long, format_rate, format_size, kind_label};
 use crate::views::stats::{self, Stats};
 use crate::views::treemap::ColorMode;
-use crate::views::{list, sunburst, treemap, Interaction};
+use crate::views::{list, sunburst, treemap, Interaction, Zoom};
 
 const MAX_RECENT: usize = 6;
 
@@ -76,6 +77,8 @@ pub struct App {
     color_mode: ColorMode,
     scan: Option<ActiveScan>,
     error: Option<String>,
+    /// Animation for the most recent change of folder.
+    anim: Option<Transition>,
 }
 
 impl App {
@@ -101,6 +104,7 @@ impl App {
             color_mode: ColorMode::Size,
             scan: None,
             error: None,
+            anim: None,
         };
         if let Some(path) = initial {
             app.start_scan(path, &cc.egui_ctx);
@@ -143,6 +147,7 @@ impl App {
                 self.expanded.clear();
                 self.stats = None;
                 self.search_results = None;
+                self.anim = None;
                 self.scan = None;
             }
             Ok(ScanResult::Failed(msg)) => {
@@ -158,6 +163,7 @@ impl App {
 
     fn navigate(&mut self, target: Vec<usize>) {
         if target != self.nav && self.node(&target).is_some_and(|n| n.is_dir) {
+            self.anim = Some(Transition::between(&self.nav, &target));
             self.back.push(std::mem::replace(&mut self.nav, target));
             self.forward.clear();
         }
@@ -171,12 +177,14 @@ impl App {
 
     fn go_back(&mut self) {
         if let Some(prev) = self.back.pop() {
+            self.anim = Some(Transition::between(&self.nav, &prev));
             self.forward.push(std::mem::replace(&mut self.nav, prev));
         }
     }
 
     fn go_forward(&mut self) {
         if let Some(next) = self.forward.pop() {
+            self.anim = Some(Transition::between(&self.nav, &next));
             self.back.push(std::mem::replace(&mut self.nav, next));
         }
     }
@@ -593,7 +601,22 @@ impl App {
             }
         }
 
-        let Some(node) = self.root.as_ref().and_then(|r| r.get(&self.nav)) else { return action };
+        // While a zoom runs, the chart views draw the shallower folder and zoom towards the deeper one;
+        // every other view fades in.
+        let zoomable = query.is_empty() && matches!(self.view, View::Sunburst | View::Treemap);
+        let mut drawn = self.nav.as_slice();
+        let mut zoom = None;
+        if let Some(anim) = &self.anim {
+            match &anim.kind {
+                Kind::Zoom { parent, rel, .. } if zoomable => {
+                    drawn = parent.as_slice();
+                    zoom = Some(Zoom { rel: rel.as_slice(), amount: anim.zoom_amount() });
+                }
+                _ => ui.set_opacity(anim.progress()),
+            }
+        }
+
+        let Some(node) = self.root.as_ref().and_then(|r| r.get(drawn)) else { return action };
         let selected_rel = self.selected.as_deref().and_then(|s| s.strip_prefix(self.nav.as_slice()));
 
         if !query.is_empty() {
@@ -608,7 +631,7 @@ impl App {
             return action;
         }
         match self.view {
-            View::Sunburst => sunburst::show(ui, node, &mut action),
+            View::Sunburst => sunburst::show(ui, node, zoom, &mut action),
             View::Treemap => {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("Colour").color(theme::TEXT_3));
@@ -619,7 +642,7 @@ impl App {
                     }
                 });
                 ui.add_space(8.0);
-                treemap::show(ui, node, self.color_mode, &mut action);
+                treemap::show(ui, node, self.color_mode, zoom, &mut action);
             }
             View::Outline => list::show(ui, node, &self.nav, &mut self.expanded, selected_rel, &mut action),
             View::Types => {
@@ -648,6 +671,12 @@ impl eframe::App for App {
             self.start_scan(dir, ctx);
         }
         self.handle_keys(ctx);
+        if self.anim.as_ref().is_some_and(|a| a.finished()) || ctx.input(|i| i.pointer.any_pressed()) {
+            self.anim = None;
+        }
+        if self.anim.is_some() {
+            ctx.request_repaint();
+        }
 
         egui::TopBottomPanel::top("toolbar")
             .exact_height(48.0)

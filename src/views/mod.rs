@@ -12,3 +12,11 @@ pub struct Interaction {
     pub enter: Option<Vec<usize>>,
     pub go_up: bool,
 }
+
+/// An in-progress zoom from the displayed node towards its descendant `rel`.
+#[derive(Clone, Copy)]
+pub struct Zoom<'a> {
+    pub rel: &'a [usize],
+    /// 0 = the displayed node as usual, 1 = `rel` fills the view.
+    pub amount: f32,
+}
