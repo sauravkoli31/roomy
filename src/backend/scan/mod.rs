@@ -193,6 +193,7 @@ impl Scanner {
     }
 
     /// Hard-linked files are counted only the first time they are seen.
+    #[cfg(unix)]
     fn dedup_hard_link(&self, nlink: u64, dev: u64, ino: u64, size: u64) -> u64 {
         if nlink > 1 && !self.seen_inodes.lock().unwrap().insert((dev, ino)) {
             return 0;
