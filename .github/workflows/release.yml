@@ -1,0 +1,197 @@
+# Build release binaries for macOS, Windows and Linux.
+#
+# Pushing a tag vX.Y.Z builds everything and publishes a GitHub Release for it.
+# "Run workflow" (workflow_dispatch) builds the same files and uploads them as
+# workflow artifacts without publishing anything.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Matches the rust:1.89 image used for the Debian package (packaging/linux/Dockerfile).
+  RUSTUP_TOOLCHAIN: "1.89"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Work out the version
+        run: |
+          cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          [ -n "$cargo_version" ] || { echo "::error::no version in Cargo.toml"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="${GITHUB_REF_NAME#v}"
+            # cargo-deb and the app bundle take their version from Cargo.toml, so a
+            # mismatched tag would publish files whose names and metadata disagree.
+            if [ "$version" != "$cargo_version" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $cargo_version"
+              exit 1
+            fi
+          else
+            version="$cargo_version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+  macos:
+    name: macOS (universal)
+    needs: version
+    runs-on: macos-15
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # Matches LSMinimumSystemVersion in scripts/package-macos.sh.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+      - name: Make a universal binary
+        run: |
+          mkdir -p build
+          lipo -create -output build/folder-size \
+            target/aarch64-apple-darwin/release/folder-size \
+            target/x86_64-apple-darwin/release/folder-size
+          lipo -info build/folder-size
+      - name: Package
+        run: |
+          scripts/package-macos.sh build/folder-size "$VERSION" build
+          mkdir -p dist
+          mv "build/folder-size-$VERSION-macos-universal.dmg" dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows (x86_64)
+    needs: version
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc
+      - name: Build
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Package
+        run: |
+          name="folder-size-$VERSION-windows-x86_64"
+          mkdir -p "build/$name" dist
+          cp target/x86_64-pc-windows-msvc/release/folder-size.exe README.md LICENSE "build/$name/"
+          # The Geist fonts are compiled into the binary; the OFL requires its text to travel with it.
+          cp assets/fonts/OFL.txt "build/$name/"
+          (cd build && 7z a -tzip "../dist/$name.zip" "$name")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  linux:
+    name: Linux (${{ matrix.arch }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            deb_arch: arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        # eframe loads X11, Wayland and GL with dlopen, so only pkg-config is needed
+        # (as in packaging/linux/Dockerfile); dpkg-dev provides dpkg-shlibdeps for cargo-deb.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config dpkg-dev
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Install cargo-deb
+        run: cargo install cargo-deb --version 3.6.4 --locked
+      - name: Build the .deb
+        run: |
+          # cargo deb builds target/release/folder-size and prints the .deb path last.
+          deb="$(cargo deb --locked --output target/debian | tail -n 1)"
+          expected="folder-size_${VERSION}-1_${DEB_ARCH}.deb"
+          [ "$(basename "$deb")" = "$expected" ] || { echo "::error::expected $expected, got $deb"; exit 1; }
+          mkdir -p dist
+          cp "$deb" dist/
+      - name: Build the tarball
+        run: |
+          name="folder-size-$VERSION-linux-$ARCH"
+          mkdir -p "build/$name"
+          cp target/release/folder-size README.md LICENSE "build/$name/"
+          # The Geist fonts are compiled into the binary; the OFL requires its text to travel with it.
+          cp assets/fonts/OFL.txt "build/$name/"
+          tar -C build -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-${{ matrix.deb_arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: Publish release
+    if: github.ref_type == 'tag'
+    needs: [version, macos, windows, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Folder Size $VERSION" \
+            --generate-notes \
+            --verify-tag
