@@ -1,17 +1,26 @@
 # Build release binaries for macOS, Windows and Linux.
 #
-# Pushing a tag vX.Y.Z builds everything and publishes a GitHub Release for it.
+# Every push to main bumps the patch version (0.2.0 -> 0.2.1), commits
+# "Release X.Y.Z" with a vX.Y.Z tag, builds everything and publishes a GitHub
+# Release. To release a minor or major version instead, set it in Cargo.toml in
+# your push; a version that has no tag yet is released as is. A commit message
+# containing "[skip release]" pushes without releasing.
 # "Run workflow" (workflow_dispatch) builds the same files and uploads them as
 # workflow artifacts without publishing anything.
 name: Release
 
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+# One release at a time, so two quick pushes never claim the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   # Matches the rust:1.89 image used for the Debian package (packaging/linux/Dockerfile).
@@ -20,36 +29,76 @@ env:
 
 jobs:
   version:
-    name: Version
+    name: Bump version
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip release]')
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
+      ref: ${{ steps.version.outputs.ref }}
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          # The latest main (not the pushed commit) and all tags, to bump from the newest state.
+          ref: ${{ github.event_name == 'push' && 'main' || github.sha }}
+          fetch-depth: 0
+          # Pushing the release commit and tag needs the token; workflow_dispatch never pushes.
+          persist-credentials: ${{ github.event_name == 'push' }}
       - id: version
         name: Work out the version
         run: |
           cargo_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
           [ -n "$cargo_version" ] || { echo "::error::no version in Cargo.toml"; exit 1; }
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            version="${GITHUB_REF_NAME#v}"
-            # cargo-deb and the app bundle take their version from Cargo.toml, so a
-            # mismatched tag would publish files whose names and metadata disagree.
-            if [ "$version" != "$cargo_version" ]; then
-              echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $cargo_version"
-              exit 1
-            fi
+
+          if [ "$GITHUB_EVENT_NAME" != push ]; then
+            { echo "version=$cargo_version"; echo "ref=$GITHUB_SHA"; echo "release=false"; } >> "$GITHUB_OUTPUT"
+            echo "Build only: $cargo_version"
+            exit 0
+          fi
+
+          # An earlier run already released everything up to this commit (pushes close together).
+          if git tag --points-at HEAD | grep -q '^v'; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "main is already released as $(git tag --points-at HEAD | grep '^v' | head -n 1); nothing to do"
+            exit 0
+          fi
+
+          # A version without a tag was set by hand in this push: release it as is.
+          # Otherwise bump the patch number.
+          if git rev-parse -q --verify "refs/tags/v$cargo_version" > /dev/null; then
+            IFS=. read -r major minor patch <<< "$cargo_version"
+            version="$major.$minor.$((patch + 1))"
           else
             version="$cargo_version"
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "Version: $version"
+          if git rev-parse -q --verify "refs/tags/v$version" > /dev/null; then
+            echo "::error::tag v$version already exists"
+            exit 1
+          fi
+
+          # The first version line is the package's; the lock entry follows the package name.
+          # Cargo.lock is always synced, so a version set by hand in Cargo.toml alone still builds with --locked.
+          perl -0pi -e "s/^version = \"[^\"]+\"/version = \"$version\"/m" Cargo.toml
+          perl -0pi -e "s/(name = \"folder-size\"\nversion = \")[^\"]+/\${1}$version/" Cargo.lock
+          grep -q "^version = \"$version\"" Cargo.toml || { echo "::error::Cargo.toml not updated"; exit 1; }
+          grep -A1 '^name = "folder-size"$' Cargo.lock | grep -q "^version = \"$version\"" || { echo "::error::Cargo.lock not updated"; exit 1; }
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "Release $version" --allow-empty
+          git tag -a "v$version" -m "Folder Size $version"
+          # Pushes made with the workflow token do not start new workflow runs, so this cannot loop.
+          git push --atomic origin HEAD:main "v$version"
+
+          { echo "version=$version"; echo "ref=v$version"; echo "release=true"; } >> "$GITHUB_OUTPUT"
+          echo "Releasing $version"
 
   macos:
     name: macOS (universal)
     needs: version
+    if: needs.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -58,6 +107,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.ref }}
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
@@ -86,6 +136,7 @@ jobs:
   windows:
     name: Windows (x86_64)
     needs: version
+    if: needs.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     defaults:
       run:
@@ -95,6 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.ref }}
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc
@@ -117,6 +169,7 @@ jobs:
   linux:
     name: Linux (${{ matrix.arch }})
     needs: version
+    if: needs.version.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +188,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.version.outputs.ref }}
           persist-credentials: false
       - name: Install build dependencies
         # eframe loads X11, Wayland and GL with dlopen, so only pkg-config is needed
@@ -170,7 +224,7 @@ jobs:
 
   release:
     name: Publish release
-    if: github.ref_type == 'tag'
+    if: needs.version.outputs.release == 'true'
     needs: [version, macos, windows, linux]
     runs-on: ubuntu-24.04
     permissions:
@@ -190,7 +244,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* \
+          gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" \
             --title "Folder Size $VERSION" \
             --generate-notes \

@@ -71,14 +71,13 @@ Building for an architecture other than your machine's runs under emulation and 
 
 ## Making a release
 
-1. Bump `version` in `Cargo.toml` and commit it.
-2. Tag the commit and push the tag:
+Every push to `main` is released automatically: the Release workflow bumps the patch version (0.2.0 → 0.2.1), commits "Release X.Y.Z" with a `vX.Y.Z` tag, builds the macOS, Windows and Linux files and publishes them as a GitHub Release.
 
-   ```sh
-   git tag vX.Y.Z && git push origin vX.Y.Z
-   ```
+- **Minor or major release**: set the new `version` in `Cargo.toml` in your push (for example 0.3.0 or 1.0.0); a version that hasn't been released yet is published as is.
+- **Push without releasing**: put `[skip release]` in the commit message.
+- **Build without publishing**: click **Run workflow** on the workflow's page in the Actions tab; the files are attached to the run as artifacts.
 
-The Release workflow builds the macOS, Windows and Linux files and publishes them as a GitHub Release for the tag. It stops if the tag doesn't match the version in `Cargo.toml`. To build the files without publishing, click **Run workflow** on the workflow's page in the Actions tab; they are attached to the run as artifacts.
+Because the workflow adds a release commit to `main`, run `git pull` before your next push.
 
 ## Fonts
 
