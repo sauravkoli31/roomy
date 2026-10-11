@@ -2,23 +2,46 @@
 
 A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with [egui](https://github.com/emilk/egui).
 
+## Download
+
+Get the latest build from the [Releases page](https://github.com/sauravkoli31/folder-size/releases/latest):
+
+| Platform | File |
+| --- | --- |
+| macOS 11 or later (Apple Silicon and Intel) | `folder-size-<version>-macos-universal.dmg` |
+| Windows 10/11 (x86_64) | `folder-size-<version>-windows-x86_64.zip` |
+| Debian / Ubuntu (x86_64 or ARM) | `folder-size_<version>-1_amd64.deb` or `_arm64.deb` |
+| Other Linux (x86_64 or ARM) | `folder-size-<version>-linux-x86_64.tar.gz` or `-linux-aarch64.tar.gz` |
+
+`SHA256SUMS.txt` lists the checksum of every file.
+
+The builds are not signed, so each system asks once before running them:
+
+- **macOS**: open the .dmg and drag Folder Size to Applications. The first time, right-click the app and choose **Open** (or go to System Settings › Privacy & Security and click **Open Anyway**).
+- **Windows**: unzip and run `folder-size.exe`. If SmartScreen warns you, click **More info › Run anyway**.
+- **Linux**: install the package with `sudo apt install ./folder-size_*_amd64.deb` (or `_arm64`), or extract the tar.gz and run `folder-size`.
+
 ## Features
 
-- Scan any folder (picker, Home button, drag-and-drop, or `folder-size <path>`) or a whole disk from the sidebar
-- Parallel scanning (rayon) with live progress (a progress bar with percentage and time left when the size is known) and a Stop button that keeps partial results
+- Scan any folder (picker, Home button, drag-and-drop, or `folder-size <path>`) or a whole disk; the first screen offers to scan your Home folder
+- Parallel scanning (rayon) with a progress bar showing percentage and time left when the size is known, and a Stop button that keeps partial results
+- Stays on one filesystem: volumes mounted inside a folder are shown but not entered
 - Counts allocated size on disk and counts hard-linked files only once
 - Views:
   - **Sunburst**: radial chart, one ring per folder level; click a wedge to zoom in, click the centre to go up
   - **Treemap**: squarified, nested treemap coloured as a heat map by size or by last-modified date, or coloured by file type
-  - **Outline**: TreeSize-style expandable outline with size, % of parent, file count and modified date
+  - **Outline**: TreeSize-style expandable outline with folder and file icons, size, % of parent, file count and modified date; sort by any column
   - **File types**: breakdown by category and by extension; click a category or extension to list its files
   - **Largest files**: the 200 biggest files in the current folder
   - **Repos**: every git repository in the scan with its lines of code and top languages
-- "Graphite" interface: bundled Geist fonts, unified toolbar with back/forward and a clickable path, a sidebar with your disks (external and network drives appear as they connect), common folders and recent scans (earlier scans stay available for the session, so switching back to one is instant), and a details panel for the selected item
+- "Graphite" interface: bundled Geist fonts, a unified toolbar with back/forward, Up and a clickable path, and long paths shortened without cutting file or repo names
+- Sidebar with your disks grouped as This Mac, External and Network (drives appear as they connect), common folders and recent scans
+- Scans stay in memory for the session, so switching back to one is instant; Rescan (⌘R) refreshes it
+- Details panel for the selected item: a By type breakdown, lines of code for folders containing repos, and the full path, selectable for copying
 - Search (⌘F) for files and folders below the current folder
-- Git repos are detected automatically after a scan; lines of code (via tokei, counting the files git tracks or doesn't ignore) are counted in the background and shown in the Outline, the details panel, hover cards and a Repos view, with counts for every file and folder inside a repo
-- The footer shows scan totals and scan speed (files/s and bytes/s), live while a scan is running
-- Shortcuts: ⌘[ / ⌘] back and forward, ⌘↑ or Backspace go up, ⌘R rescan, Esc clear search
+- Git repos are detected automatically after a scan; lines of code (via tokei, counting the files git tracks or doesn't ignore) are counted in the background and shown in the Outline, the details panel, hover cards and the Repos view, with counts for every file and folder inside a repo
+- The footer shows scan totals and scan speed (files/s and bytes/s), live while a scan is running, and a Grant Full Disk Access button on macOS when items couldn't be read
+- Shortcuts: ⌘[ / ⌘] back and forward, ⌘↑ or Backspace go up, ⌘R rescan, Esc clear search (use Ctrl instead of ⌘ on Windows and Linux)
 
 ## Run
 
@@ -27,7 +50,7 @@ cargo run --release
 cargo run --release -- ~/Downloads   # start scanning a folder right away
 ```
 
-On macOS, give the app (or your terminal) **Full Disk Access** to scan protected folders. Items that can't be read are counted and shown in the footer.
+On macOS, give the app (or your terminal) **Full Disk Access** to scan protected folders. Items that can't be read are counted and shown in the footer, with a button that opens the Full Disk Access settings.
 
 ## Building a Debian package
 
@@ -45,6 +68,17 @@ sudo apt install ./dist/folder-size_*_amd64.deb    # or _arm64
 ```
 
 Building for an architecture other than your machine's runs under emulation and takes longer.
+
+## Making a release
+
+1. Bump `version` in `Cargo.toml` and commit it.
+2. Tag the commit and push the tag:
+
+   ```sh
+   git tag vX.Y.Z && git push origin vX.Y.Z
+   ```
+
+The Release workflow builds the macOS, Windows and Linux files and publishes them as a GitHub Release for the tag. It stops if the tag doesn't match the version in `Cargo.toml`. To build the files without publishing, click **Run workflow** on the workflow's page in the Actions tab; they are attached to the run as artifacts.
 
 ## Fonts
 
