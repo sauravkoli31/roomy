@@ -1,3 +1,6 @@
+// Windows: release builds are GUI apps, so no console window opens alongside them.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod backend;
 mod ui;
 
