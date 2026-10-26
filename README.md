@@ -4,7 +4,7 @@ A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with [egu
 
 ## Download
 
-Get the latest build from the [Releases page](https://github.com/sauravkoli31/folder-size/releases/latest):
+Get the latest build from the [Releases page](https://github.com/sauravkoli31/roomy/releases/latest):
 
 | Platform | File |
 | --- | --- |
