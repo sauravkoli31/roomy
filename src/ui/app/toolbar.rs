@@ -53,7 +53,7 @@ impl App {
     fn breadcrumbs(&mut self, ui: &mut Ui) {
         let sep = |ui: &mut Ui| ui.label(RichText::new("/").font(theme::medium(12.5)).color(Color32::from_rgb(0x5E, 0x5E, 0x64)));
         if self.s().is_none() {
-            let title = self.scan.as_ref().map_or_else(|| "Folder Size".to_owned(), |a| super::tilde(&a.path));
+            let title = self.scan.as_ref().map_or_else(|| "Roomy".to_owned(), |a| super::tilde(&a.path));
             ui.label(RichText::new(title).font(theme::semibold(12.5)).color(theme::TEXT));
             return;
         }

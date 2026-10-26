@@ -7,9 +7,9 @@ mod ui;
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_title("Folder Size")
+            .with_title("Roomy")
             // Linux: the Wayland app_id / X11 WM_CLASS, matching the .desktop file's name.
-            .with_app_id("folder-size")
+            .with_app_id("roomy")
             .with_inner_size([1320.0, 860.0])
             .with_min_inner_size([1000.0, 600.0])
             .with_drag_and_drop(true)
@@ -22,5 +22,5 @@ fn main() -> eframe::Result {
     };
     // Optional: start scanning a path passed on the command line.
     let initial = std::env::args_os().nth(1).map(std::path::PathBuf::from);
-    eframe::run_native("Folder Size", options, Box::new(move |cc| Ok(Box::new(ui::app::App::new(cc, initial)))))
+    eframe::run_native("Roomy", options, Box::new(move |cc| Ok(Box::new(ui::app::App::new(cc, initial)))))
 }

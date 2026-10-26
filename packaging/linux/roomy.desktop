@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=Folder Size
+Name=Roomy
 GenericName=Disk Usage Analyzer
 Comment=See what is taking up space on your disks
-Exec=folder-size %f
-Icon=folder-size
+Exec=roomy %f
+Icon=roomy
 Terminal=false
 Categories=System;Filesystem;
 MimeType=inode/directory;
 Keywords=disk;usage;space;storage;size;
-StartupWMClass=folder-size
+StartupWMClass=roomy

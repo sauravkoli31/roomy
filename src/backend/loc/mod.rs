@@ -161,7 +161,7 @@ mod tests {
 
     /// A fresh empty directory under the system temp dir.
     pub(super) fn fixture(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("folder-size-loc-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("roomy-loc-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".git")).unwrap();
         dir
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn missing_folder_is_an_error() {
-        let gone = std::env::temp_dir().join("folder-size-loc-does-not-exist");
+        let gone = std::env::temp_dir().join("roomy-loc-does-not-exist");
         assert!(count_repo(&gone, &[], &AtomicBool::new(false)).is_err());
     }
     #[test]

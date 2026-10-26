@@ -1,5 +1,5 @@
 [package]
-name = "folder-size"
+name = "roomy"
 version = "0.2.1"
 edition = "2021"
 description = "A DaisyDisk / TreeSize style disk usage analyzer"
@@ -34,14 +34,14 @@ extended-description = "A small DaisyDisk / TreeSize style disk usage analyzer w
 depends = "$auto, libgl1, libegl1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1, libxcb1, libxcursor1, libxrandr2, libxi6, libwayland-client0, libwayland-cursor0, libwayland-egl1"
 recommends = "xdg-desktop-portal, xdg-utils"
 assets = [
-    ["target/release/folder-size", "usr/bin/", "755"],
-    ["packaging/linux/folder-size.desktop", "usr/share/applications/", "644"],
-    ["assets/icons/folder-size.svg", "usr/share/icons/hicolor/scalable/apps/folder-size.svg", "644"],
-    ["assets/icons/hicolor/48x48/apps/folder-size.png", "usr/share/icons/hicolor/48x48/apps/folder-size.png", "644"],
-    ["assets/icons/hicolor/64x64/apps/folder-size.png", "usr/share/icons/hicolor/64x64/apps/folder-size.png", "644"],
-    ["assets/icons/hicolor/128x128/apps/folder-size.png", "usr/share/icons/hicolor/128x128/apps/folder-size.png", "644"],
-    ["assets/icons/hicolor/256x256/apps/folder-size.png", "usr/share/icons/hicolor/256x256/apps/folder-size.png", "644"],
-    ["README.md", "usr/share/doc/folder-size/README.md", "644"],
+    ["target/release/roomy", "usr/bin/", "755"],
+    ["packaging/linux/roomy.desktop", "usr/share/applications/", "644"],
+    ["assets/icons/roomy.svg", "usr/share/icons/hicolor/scalable/apps/roomy.svg", "644"],
+    ["assets/icons/hicolor/48x48/apps/roomy.png", "usr/share/icons/hicolor/48x48/apps/roomy.png", "644"],
+    ["assets/icons/hicolor/64x64/apps/roomy.png", "usr/share/icons/hicolor/64x64/apps/roomy.png", "644"],
+    ["assets/icons/hicolor/128x128/apps/roomy.png", "usr/share/icons/hicolor/128x128/apps/roomy.png", "644"],
+    ["assets/icons/hicolor/256x256/apps/roomy.png", "usr/share/icons/hicolor/256x256/apps/roomy.png", "644"],
+    ["README.md", "usr/share/doc/roomy/README.md", "644"],
     # The Geist fonts are compiled into the binary; the OFL requires its text to travel with it.
-    ["assets/fonts/OFL.txt", "usr/share/doc/folder-size/fonts/OFL.txt", "644"],
+    ["assets/fonts/OFL.txt", "usr/share/doc/roomy/fonts/OFL.txt", "644"],
 ]

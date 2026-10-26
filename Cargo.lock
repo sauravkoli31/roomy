@@ -1399,19 +1399,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "folder-size"
-version = "0.2.1"
-dependencies = [
- "eframe",
- "ignore",
- "libc",
- "rayon",
- "rfd",
- "sysinfo",
- "tokei",
-]
-
-[[package]]
 name = "foldhash"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3277,6 +3264,19 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows-sys 0.60.2",
+]
+
+[[package]]
+name = "roomy"
+version = "0.2.1"
+dependencies = [
+ "eframe",
+ "ignore",
+ "libc",
+ "rayon",
+ "rfd",
+ "sysinfo",
+ "tokei",
 ]
 
 [[package]]

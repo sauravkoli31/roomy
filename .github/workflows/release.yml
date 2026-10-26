@@ -81,14 +81,14 @@ jobs:
           # The first version line is the package's; the lock entry follows the package name.
           # Cargo.lock is always synced, so a version set by hand in Cargo.toml alone still builds with --locked.
           perl -0pi -e "s/^version = \"[^\"]+\"/version = \"$version\"/m" Cargo.toml
-          perl -0pi -e "s/(name = \"folder-size\"\nversion = \")[^\"]+/\${1}$version/" Cargo.lock
+          perl -0pi -e "s/(name = \"roomy\"\nversion = \")[^\"]+/\${1}$version/" Cargo.lock
           grep -q "^version = \"$version\"" Cargo.toml || { echo "::error::Cargo.toml not updated"; exit 1; }
-          grep -A1 '^name = "folder-size"$' Cargo.lock | grep -q "^version = \"$version\"" || { echo "::error::Cargo.lock not updated"; exit 1; }
+          grep -A1 '^name = "roomy"$' Cargo.lock | grep -q "^version = \"$version\"" || { echo "::error::Cargo.lock not updated"; exit 1; }
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -am "Release $version" --allow-empty
-          git tag -a "v$version" -m "Folder Size $version"
+          git tag -a "v$version" -m "Roomy $version"
           # Pushes made with the workflow token do not start new workflow runs, so this cannot loop.
           git push --atomic origin HEAD:main "v$version"
 
@@ -118,15 +118,15 @@ jobs:
       - name: Make a universal binary
         run: |
           mkdir -p build
-          lipo -create -output build/folder-size \
-            target/aarch64-apple-darwin/release/folder-size \
-            target/x86_64-apple-darwin/release/folder-size
-          lipo -info build/folder-size
+          lipo -create -output build/roomy \
+            target/aarch64-apple-darwin/release/roomy \
+            target/x86_64-apple-darwin/release/roomy
+          lipo -info build/roomy
       - name: Package
         run: |
-          scripts/package-macos.sh build/folder-size "$VERSION" build
+          scripts/package-macos.sh build/roomy "$VERSION" build
           mkdir -p dist
-          mv "build/folder-size-$VERSION-macos-universal.dmg" dist/
+          mv "build/roomy-$VERSION-macos-universal.dmg" dist/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos
@@ -154,9 +154,9 @@ jobs:
         run: cargo build --release --locked --target x86_64-pc-windows-msvc
       - name: Package
         run: |
-          name="folder-size-$VERSION-windows-x86_64"
+          name="roomy-$VERSION-windows-x86_64"
           mkdir -p "build/$name" dist
-          cp target/x86_64-pc-windows-msvc/release/folder-size.exe README.md LICENSE "build/$name/"
+          cp target/x86_64-pc-windows-msvc/release/roomy.exe README.md LICENSE "build/$name/"
           # The Geist fonts are compiled into the binary; the OFL requires its text to travel with it.
           cp assets/fonts/OFL.txt "build/$name/"
           (cd build && 7z a -tzip "../dist/$name.zip" "$name")
@@ -202,17 +202,17 @@ jobs:
         run: cargo install cargo-deb --version 3.6.4 --locked
       - name: Build the .deb
         run: |
-          # cargo deb builds target/release/folder-size and prints the .deb path last.
+          # cargo deb builds target/release/roomy and prints the .deb path last.
           deb="$(cargo deb --locked --output target/debian | tail -n 1)"
-          expected="folder-size_${VERSION}-1_${DEB_ARCH}.deb"
+          expected="roomy_${VERSION}-1_${DEB_ARCH}.deb"
           [ "$(basename "$deb")" = "$expected" ] || { echo "::error::expected $expected, got $deb"; exit 1; }
           mkdir -p dist
           cp "$deb" dist/
       - name: Build the tarball
         run: |
-          name="folder-size-$VERSION-linux-$ARCH"
+          name="roomy-$VERSION-linux-$ARCH"
           mkdir -p "build/$name"
-          cp target/release/folder-size README.md LICENSE "build/$name/"
+          cp target/release/roomy README.md LICENSE "build/$name/"
           # The Geist fonts are compiled into the binary; the OFL requires its text to travel with it.
           cp assets/fonts/OFL.txt "build/$name/"
           tar -C build -czf "dist/$name.tar.gz" "$name"
@@ -246,6 +246,6 @@ jobs:
         run: |
           gh release create "v$VERSION" dist/* \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Folder Size $VERSION" \
+            --title "Roomy $VERSION" \
             --generate-notes \
             --verify-tag

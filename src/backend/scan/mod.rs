@@ -260,7 +260,7 @@ mod tests {
     #[test]
     fn scan_does_not_enter_mounted_volume() {
         use std::process::Command;
-        let tmp = std::env::temp_dir().join(format!("folder-size-mnt-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("roomy-mnt-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let mnt = tmp.join("scanroot/mnt");
         fs::create_dir_all(&mnt).unwrap();
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn bulk_listing_matches_std() {
-        let root = std::env::temp_dir().join(format!("folder-size-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("roomy-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("sub/deeper")).unwrap();
         fs::create_dir(root.join("empty")).unwrap();

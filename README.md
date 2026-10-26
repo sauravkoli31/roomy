@@ -1,4 +1,4 @@
-# Folder Size
+# Roomy
 
 A small DaisyDisk / TreeSize style disk usage analyzer written in Rust with [egui](https://github.com/emilk/egui).
 
@@ -8,22 +8,22 @@ Get the latest build from the [Releases page](https://github.com/sauravkoli31/fo
 
 | Platform | File |
 | --- | --- |
-| macOS 11 or later (Apple Silicon and Intel) | `folder-size-<version>-macos-universal.dmg` |
-| Windows 10/11 (x86_64) | `folder-size-<version>-windows-x86_64.zip` |
-| Debian / Ubuntu (x86_64 or ARM) | `folder-size_<version>-1_amd64.deb` or `_arm64.deb` |
-| Other Linux (x86_64 or ARM) | `folder-size-<version>-linux-x86_64.tar.gz` or `-linux-aarch64.tar.gz` |
+| macOS 11 or later (Apple Silicon and Intel) | `roomy-<version>-macos-universal.dmg` |
+| Windows 10/11 (x86_64) | `roomy-<version>-windows-x86_64.zip` |
+| Debian / Ubuntu (x86_64 or ARM) | `roomy_<version>-1_amd64.deb` or `_arm64.deb` |
+| Other Linux (x86_64 or ARM) | `roomy-<version>-linux-x86_64.tar.gz` or `-linux-aarch64.tar.gz` |
 
 `SHA256SUMS.txt` lists the checksum of every file.
 
 The builds are not signed, so each system asks once before running them:
 
-- **macOS**: open the .dmg and drag Folder Size to Applications. The first time, right-click the app and choose **Open** (or go to System Settings › Privacy & Security and click **Open Anyway**).
-- **Windows**: unzip and run `folder-size.exe`. If SmartScreen warns you, click **More info › Run anyway**.
-- **Linux**: install the package with `sudo apt install ./folder-size_*_amd64.deb` (or `_arm64`), or extract the tar.gz and run `folder-size`.
+- **macOS**: open the .dmg and drag Roomy to Applications. The first time, right-click the app and choose **Open** (or go to System Settings › Privacy & Security and click **Open Anyway**).
+- **Windows**: unzip and run `roomy.exe`. If SmartScreen warns you, click **More info › Run anyway**.
+- **Linux**: install the package with `sudo apt install ./roomy_*_amd64.deb` (or `_arm64`), or extract the tar.gz and run `roomy`.
 
 ## Features
 
-- Scan any folder (picker, Home button, drag-and-drop, or `folder-size <path>`) or a whole disk; the first screen offers to scan your Home folder
+- Scan any folder (picker, Home button, drag-and-drop, or `roomy <path>`) or a whole disk; the first screen offers to scan your Home folder
 - Parallel scanning (rayon) with a progress bar showing percentage and time left when the size is known, and a Stop button that keeps partial results
 - Stays on one filesystem: volumes mounted inside a folder are shown but not entered
 - Counts allocated size on disk and counts hard-linked files only once
@@ -64,7 +64,7 @@ scripts/build-deb.sh amd64    # or arm64
 The packages are written to `dist/`. Install one with:
 
 ```sh
-sudo apt install ./dist/folder-size_*_amd64.deb    # or _arm64
+sudo apt install ./dist/roomy_*_amd64.deb    # or _arm64
 ```
 
 Building for an architecture other than your machine's runs under emulation and takes longer.
@@ -85,4 +85,4 @@ The Geist and Geist Mono fonts in `assets/fonts` are by Vercel and licensed unde
 
 ## License
 
-Folder Size is released under the [MIT License](LICENSE). The bundled fonts keep their own license (see above).
+Roomy is released under the [MIT License](LICENSE). The bundled fonts keep their own license (see above).

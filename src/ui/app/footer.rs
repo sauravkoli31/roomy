@@ -49,7 +49,7 @@ impl App {
                         .corner_radius(5)
                         .min_size(vec2(0.0, 18.0));
                     let hint = "Opens System Settings › Privacy & Security › Full Disk Access.\n\
-                                Turn on Folder Size (or your terminal, if you launch it from one),\n\
+                                Turn on Roomy (or your terminal, if you launch it from one),\n\
                                 then quit and reopen the app and rescan.";
                     if ui.add(grant).on_hover_text(hint).clicked() {
                         platform::open_full_disk_access_settings();

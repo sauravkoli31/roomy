@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Debian packages of folder-size inside Docker.
+# Build Debian packages of roomy inside Docker.
 #
 # Usage: scripts/build-deb.sh [amd64|arm64|all]   (default: all)
 #
@@ -25,7 +25,7 @@ mkdir -p "$dist"
 outputs=()
 
 for arch in "${arches[@]}"; do
-    image="folder-size-deb:$arch"
+    image="roomy-deb:$arch"
     echo "==> Building $image"
     docker buildx build --platform "linux/$arch" --load -t "$image" "$repo/packaging/linux"
 
@@ -35,8 +35,8 @@ for arch in "${arches[@]}"; do
     docker run --rm --platform "linux/$arch" \
         -v "$repo:/src:ro" \
         -v "$dist:/dist" \
-        -v folder-size-cargo:/usr/local/cargo/registry \
-        -v "folder-size-target-$arch:/target" \
+        -v roomy-cargo:/usr/local/cargo/registry \
+        -v "roomy-target-$arch:/target" \
         -e CARGO_TARGET_DIR=/target \
         -e HOST_UID="$(id -u)" \
         -e HOST_GID="$(id -g)" \

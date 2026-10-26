@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Package a folder-size binary as "Folder Size.app" inside a compressed .dmg.
+# Package a roomy binary as "Roomy.app" inside a compressed .dmg.
 #
 # Usage: scripts/package-macos.sh <binary> <version> <out-dir>
 #
 # <binary> is usually a universal (arm64 + x86_64) binary made with lipo.
-# Writes <out-dir>/Folder Size.app and <out-dir>/folder-size-<version>-macos-universal.dmg.
+# Writes <out-dir>/Roomy.app and <out-dir>/roomy-<version>-macos-universal.dmg.
 # The app is ad-hoc signed (no Developer ID), which Apple Silicon requires to run it.
 set -euo pipefail
 
@@ -21,15 +21,15 @@ out="$(cd "$3" && pwd)"
 
 [ -f "$binary" ] || { echo "binary not found: $binary" >&2; exit 1; }
 
-app="$out/Folder Size.app"
-dmg="$out/folder-size-$version-macos-universal.dmg"
+app="$out/Roomy.app"
+dmg="$out/roomy-$version-macos-universal.dmg"
 
 echo "==> Building $app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$binary" "$app/Contents/MacOS/folder-size"
-chmod 755 "$app/Contents/MacOS/folder-size"
-cp "$repo/assets/icons/folder-size.icns" "$app/Contents/Resources/folder-size.icns"
+cp "$binary" "$app/Contents/MacOS/roomy"
+chmod 755 "$app/Contents/MacOS/roomy"
+cp "$repo/assets/icons/roomy.icns" "$app/Contents/Resources/roomy.icns"
 # The Geist fonts are compiled into the binary; the OFL requires its text to travel with it.
 cp "$repo/assets/fonts/OFL.txt" "$app/Contents/Resources/OFL.txt"
 
@@ -39,15 +39,15 @@ cat > "$app/Contents/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>Folder Size</string>
+    <string>Roomy</string>
     <key>CFBundleDisplayName</key>
-    <string>Folder Size</string>
+    <string>Roomy</string>
     <key>CFBundleIdentifier</key>
-    <string>com.sauravkoli.foldersize</string>
+    <string>com.sauravkoli.roomy</string>
     <key>CFBundleExecutable</key>
-    <string>folder-size</string>
+    <string>roomy</string>
     <key>CFBundleIconFile</key>
-    <string>folder-size</string>
+    <string>roomy</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key>
@@ -76,7 +76,7 @@ trap 'rm -rf "$staging"' EXIT
 cp -R "$app" "$staging/"
 ln -s /Applications "$staging/Applications"
 rm -f "$dmg"
-hdiutil create -volname "Folder Size" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+hdiutil create -volname "Roomy" -srcfolder "$staging" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
 
 echo "Built:"
 echo "  $app"
