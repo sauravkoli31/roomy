@@ -77,19 +77,19 @@ pub fn format_date_long(secs: i64) -> String {
     format!("{} {month} {}", parts[2].trim_start_matches('0'), parts[0])
 }
 
-/// Throughput such as `142,276 files/s · 5.26 GB/s`.
 /// `1 file`, `3 files`.
 pub fn format_files(n: u64) -> String {
     format!("{} {}", format_count(n), if n == 1 { "file" } else { "files" })
 }
 
+/// Throughput such as `142,276 files a second, 5.26 GB a second`.
 pub fn format_rate(files: u64, bytes: u64, secs: f64) -> String {
     if secs <= 0.0 {
         return String::new();
     }
     let fps = (files as f64 / secs).round() as u64;
     let bps = (bytes as f64 / secs).round() as u64;
-    format!("{} files/s · {}/s", format_count(fps), format_size(bps))
+    format!("{} files a second, {} a second", format_count(fps), format_size(bps))
 }
 
 /// Human description of what a node is, e.g. "Folder" or "MP4 · Video".
@@ -144,15 +144,14 @@ pub fn lines_of_code(n: u64) -> String {
     format!("{} lines of code", format_count(n))
 }
 
-pub fn footer_text(done: usize, total: usize, code: u64, finished: bool) -> Option<String> {
+pub fn footer_text(done: usize, total: usize, finished: bool) -> Option<String> {
     if total == 0 {
         return None;
     }
     if !finished {
-        return Some(format!("Counting code · {done} / {total} repos"));
+        return Some(format!("Counting code in {done} of {total} repos"));
     }
-    let noun = if total == 1 { "repo" } else { "repos" };
-    Some(format!("{total} {noun} · {} lines of code", format_compact(code)))
+    Some(format!("{total} {}", if total == 1 { "repo" } else { "repos" }))
 }
 
 #[cfg(test)]
@@ -171,7 +170,7 @@ mod tests {
         assert_eq!(format_count(1_280_484), "1,280,484");
         assert_eq!(format_date(1_790_467_200), "2026-09-27");
         assert_eq!(format_date_long(1_790_467_200), "27 Sep 2026");
-        assert_eq!(format_rate(1_000, 2_000_000_000, 2.0), "500 files/s · 1.00 GB/s");
+        assert_eq!(format_rate(1_000, 2_000_000_000, 2.0), "500 files a second, 1.00 GB a second");
         assert_eq!(kind_label("clip.mp4", false), "MP4 · Video");
         assert_eq!(kind_label("Foo.app", true), "Application bundle");
         assert_eq!(format_compact(9_999), "9,999");
@@ -193,10 +192,10 @@ mod tests {
         assert_eq!(hover_line(&counted), "128,400 lines of code · Rust, TypeScript");
         assert_eq!(hover_line(&LocResult::Pending), "counting lines…");
         assert_eq!(lines_of_code(1_234), "1,234 lines of code");
-        assert_eq!(footer_text(12, 40, 0, false).as_deref(), Some("Counting code · 12 / 40 repos"));
-        assert_eq!(footer_text(40, 40, 1_234_567, true).as_deref(), Some("40 repos · 1.2M lines of code"));
-        assert_eq!(footer_text(1, 1, 50, true).as_deref(), Some("1 repo · 50 lines of code"));
-        assert_eq!(footer_text(0, 0, 0, true), None);
+        assert_eq!(footer_text(12, 40, false).as_deref(), Some("Counting code in 12 of 40 repos"));
+        assert_eq!(footer_text(40, 40, true).as_deref(), Some("40 repos"));
+        assert_eq!(footer_text(1, 1, true).as_deref(), Some("1 repo"));
+        assert_eq!(footer_text(0, 0, true), None);
         assert_eq!(language_color("Rust"), language_color("Rust"));
     }
 }

@@ -1,70 +1,230 @@
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, Sense, Stroke, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, Rect, RichText, Sense, Stroke, StrokeKind, Ui, UiBuilder};
 
 use super::nav::resolve_lexical;
 use super::session::{open_decision, switch_navigates, OpenDecision};
 use super::App;
 use crate::backend::platform::{Volume, VolumeKind};
 use crate::ui::format::format_size;
-use crate::ui::theme::{self, Icon};
+use crate::ui::theme::{self, Glow, Icon};
+
+const CARD_HEIGHT: f32 = 220.0;
+/// Space between the carousel's edges and the card in front.
+const CARD_INSET: f32 = 18.0;
+/// How much of the neighbouring disks shows inside the carousel's edges.
+const PEEK: f32 = 12.0;
+const CARD_RADIUS: f32 = 24.0;
+/// A swipe further than this moves to the next disk.
+const SWIPE: f32 = 40.0;
+const TILE_HEIGHT: f32 = 64.0;
+const DOCK_HEIGHT: f32 = 46.0;
 
 impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        let mut open_target = None;
-        for (kind, label) in [(VolumeKind::Internal, "This Mac"), (VolumeKind::External, "External"), (VolumeKind::Network, "Network")] {
-            let mut group = self.volumes.iter().filter(|v| v.kind == kind).peekable();
-            if group.peek().is_none() {
-                continue;
-            }
-            theme::section_label(ui, label);
-            ui.add_space(2.0);
-            for vol in group {
-                if disk_card(ui, vol).clicked() {
-                    open_target = Some(vol.mount.clone());
-                }
-            }
-            ui.add_space(14.0);
-        }
-        theme::section_label(ui, "Locations");
-        ui.add_space(2.0);
-        for (icon, name, path) in &self.places {
-            if sidebar_row(ui, *icon, name, None, self.is_viewing(path)).clicked() {
-                open_target = Some(path.clone());
-            }
-        }
+        let mut open_target = self.disk_carousel(ui);
+        ui.add_space(18.0);
+        group_label(ui, "Locations");
+        open_target = open_target.or(self.location_tiles(ui));
+
         if !self.recent.is_empty() {
-            ui.add_space(14.0);
-            theme::section_label(ui, "Recent scans");
-            ui.add_space(2.0);
-            for (path, size) in &self.recent {
-                let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-                let active = self.is_viewing(path);
-                let resp = sidebar_row(ui, Icon::Folder, &name, Some(&format_size(*size)), active).on_hover_text(path.display().to_string());
-                if resp.clicked() && !active {
-                    open_target = Some(path.clone());
-                }
-            }
+            ui.add_space(16.0);
+            group_label(ui, "Recent");
+            let room = ui.available_height() - DOCK_HEIGHT - 12.0 - if self.error.is_some() { 40.0 } else { 0.0 };
+            egui::ScrollArea::vertical().max_height(room.max(0.0)).auto_shrink([false, true]).show(ui, |ui| {
+                open_target = open_target.take().or(self.recent_rows(ui));
+            });
         }
 
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            ui.label(RichText::new("or drop a folder anywhere").size(11.0).color(theme::TEXT_4));
-            if theme::secondary_button(ui, "Scan folder…", vec2(ui.available_width(), 32.0)).clicked() {
-                self.pick_and_scan(ui.ctx());
-            }
-            ui.add_space(6.0);
-            let r = ui.available_rect_before_wrap();
-            ui.painter().hline(r.x_range(), r.max.y, Stroke::new(1.0, theme::LINE));
-            if let Some(err) = &self.error {
-                ui.add_space(8.0);
+        let dock = Rect::from_min_max(pos2(ui.max_rect().left(), ui.max_rect().bottom() - DOCK_HEIGHT), ui.max_rect().max);
+        if let Some(err) = &self.error {
+            let r = Rect::from_min_max(pos2(dock.left() + 4.0, dock.top() - 40.0), pos2(dock.right() - 4.0, dock.top() - 6.0));
+            ui.scope_builder(UiBuilder::new().max_rect(r), |ui| {
                 ui.add(egui::Label::new(RichText::new(err).size(11.5).color(theme::WARN)).wrap());
-            }
+            });
+        }
+        ui.painter().rect(dock, 23, Color32::from_rgb(0x14, 0x14, 0x17), Stroke::new(1.0, Color32::from_white_alpha(18)), StrokeKind::Inside);
+        ui.scope_builder(UiBuilder::new().max_rect(dock.shrink(6.0)), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let can_rescan = self.scan.is_none() && self.s().is_some();
+                if theme::circle_button(ui, Icon::Rescan, can_rescan, "Rescan  ⌘R").clicked() {
+                    self.rescan(ui.ctx());
+                }
+                let size = vec2(ui.available_width(), 34.0);
+                if theme::pill_button(ui, "Choose Folder…", size).on_hover_text("Or drop a folder anywhere in the window").clicked() {
+                    self.pick_and_scan(ui.ctx());
+                }
+            });
         });
 
         if let Some(target) = open_target {
             self.open_location(target, ui.ctx());
         }
+    }
+
+    /// One disk at a time as a glowing card; the neighbours peek in at the sides. Swipe, click a
+    /// neighbour or a pager dot to switch; click the card in front to scan it.
+    fn disk_carousel(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+        let n = self.volumes.len();
+        if n == 0 {
+            return None;
+        }
+        self.disk_index = self.disk_index.min(n - 1);
+        let (area, resp) = ui.allocate_exact_size(vec2(ui.available_width(), CARD_HEIGHT), Sense::click_and_drag());
+        let card_w = area.width() - 2.0 * CARD_INSET;
+        let step = card_w + CARD_INSET - PEEK;
+
+        if resp.dragged() {
+            self.disk_drag += resp.drag_delta().x;
+        }
+        if resp.drag_stopped() {
+            if self.disk_drag < -SWIPE {
+                self.disk_index = (self.disk_index + 1).min(n - 1);
+            } else if self.disk_drag > SWIPE {
+                self.disk_index = self.disk_index.saturating_sub(1);
+            }
+            self.disk_drag = 0.0;
+        }
+        let shown = ui.ctx().animate_value_with_time(ui.id().with("disk_carousel"), self.disk_index as f32, 0.25);
+        let pos = shown - self.disk_drag / step;
+
+        // The neighbours run out to the panel's edges, past the sidebar margin.
+        let painter = ui.painter_at(area.expand2(vec2(12.0, 0.0)));
+        for (i, vol) in self.volumes.iter().enumerate() {
+            let d = i as f32 - pos;
+            if d.abs() > 1.6 {
+                continue;
+            }
+            let near = d.abs().min(1.0);
+            let h = CARD_HEIGHT * (1.0 - 0.16 * near);
+            let rect = Rect::from_min_size(pos2(area.left() + CARD_INSET + d * step, area.center().y - h / 2.0), vec2(card_w, h));
+            let hovered = d.abs() < 0.5 && resp.hovered() && !resp.dragged();
+            let strength = (1.0 - 0.4 * near) * if hovered { 1.0 } else { 0.9 };
+            theme::glow_tile(&painter, rect, CARD_RADIUS, disk_glow(vol), theme::INK, strength);
+            if d.abs() < 0.5 {
+                disk_card_content(&painter, rect, vol, 1.0 - 2.0 * d.abs());
+            }
+        }
+
+        let front = Rect::from_min_size(pos2(area.left() + CARD_INSET, area.top()), vec2(card_w, CARD_HEIGHT));
+        let mut open = None;
+        if resp.clicked() {
+            let x = resp.interact_pointer_pos().map_or(front.center().x, |p| p.x);
+            if x < front.left() {
+                self.disk_index = self.disk_index.saturating_sub(1);
+            } else if x > front.right() {
+                self.disk_index = (self.disk_index + 1).min(n - 1);
+            } else {
+                open = Some(self.volumes[self.disk_index].mount.clone());
+            }
+        }
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let vol = &self.volumes[self.disk_index];
+        let tip = if vol.source.is_empty() { format!("Scan {}", vol.name) } else { format!("Scan {}\n{}", vol.name, vol.source) };
+        resp.on_hover_text(tip);
+
+        ui.add_space(8.0);
+        self.disk_pager(ui);
+        open
+    }
+
+    /// Dots for the disks (when there is more than one) and the kind of the one in front.
+    fn disk_pager(&mut self, ui: &mut Ui) {
+        const DOT: f32 = 5.0;
+        const SLOT: f32 = 12.0;
+        let n = self.volumes.len();
+        let label = match self.volumes[self.disk_index].kind {
+            VolumeKind::Internal => "This Mac",
+            VolumeKind::External => "External",
+            VolumeKind::Network => "Network",
+        };
+        let font = theme::regular(12.0);
+        let label_w = ui.painter().layout_no_wrap(label.to_owned(), font.clone(), theme::TEXT_3).size().x;
+        let dots_w = if n > 1 { n as f32 * SLOT + 4.0 } else { 0.0 };
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
+        let mut x = row.center().x - (dots_w + label_w) / 2.0;
+        if n > 1 {
+            for i in 0..n {
+                let slot = Rect::from_min_size(pos2(x, row.top()), vec2(SLOT, row.height()));
+                let resp = ui.interact(slot, ui.id().with(("disk_dot", i)), Sense::click());
+                let color = if i == self.disk_index { Color32::WHITE } else if resp.hovered() { theme::TEXT_4 } else { Color32::from_rgb(0x3A, 0x3A, 0x40) };
+                ui.painter().circle_filled(slot.center(), DOT / 2.0, color);
+                if resp.clicked() {
+                    self.disk_index = i;
+                }
+                x += SLOT;
+            }
+            x += 4.0;
+        }
+        ui.painter().text(pos2(x, row.center().y), Align2::LEFT_CENTER, label, font, theme::TEXT_3);
+    }
+
+    /// Places as a two-column grid of tiles; the folder on screen glows.
+    fn location_tiles(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+        const GAP: f32 = 8.0;
+        let rows = self.places.len().div_ceil(2);
+        if rows == 0 {
+            return None;
+        }
+        let height = rows as f32 * TILE_HEIGHT + (rows - 1) as f32 * GAP;
+        let (grid, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let w = (grid.width() - GAP) / 2.0;
+        let mut open = None;
+        for (i, (icon, name, path)) in self.places.iter().enumerate() {
+            let min = grid.min + vec2((i % 2) as f32 * (w + GAP), (i / 2) as f32 * (TILE_HEIGHT + GAP));
+            let rect = Rect::from_min_size(min, vec2(w, TILE_HEIGHT));
+            let resp = ui.interact(rect, ui.id().with(("place", i)), Sense::click());
+            let active = self.is_viewing(path);
+            let p = ui.painter();
+            if active {
+                theme::glow_tile(p, rect, 16.0, Glow::INDIGO, theme::INK, 0.6);
+            } else {
+                let fill = if resp.hovered() { theme::TILE_HI } else { theme::TILE };
+                p.rect(rect, 16, fill, Stroke::new(1.0, Color32::from_white_alpha(18)), StrokeKind::Inside);
+            }
+            let circle = pos2(rect.left() + 23.0, rect.top() + 22.0);
+            p.circle_filled(circle, 13.0, Color32::from_white_alpha(if active { 40 } else { 16 }));
+            theme::draw_icon(p, Rect::from_center_size(circle, vec2(13.0, 13.0)), *icon, if active { Color32::WHITE } else { theme::TEXT_2 });
+            p.text(pos2(rect.left() + 11.0, rect.bottom() - 14.0), Align2::LEFT_CENTER, *name, theme::medium(13.0), theme::TEXT);
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !active {
+                open = Some(path.clone());
+            }
+        }
+        open
+    }
+
+    /// Recent scans with a fine dotted meter of their size against the disk they're on.
+    fn recent_rows(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+        const ROW: f32 = 42.0;
+        let largest = self.recent.iter().map(|(_, s)| *s).max().unwrap_or(1).max(1);
+        let mut open = None;
+        for (path, size) in &self.recent {
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+            let active = self.is_viewing(path);
+            let p = ui.painter();
+            if active {
+                p.rect(rect, 12, theme::TILE_HI, Stroke::new(1.0, Color32::from_white_alpha(18)), StrokeKind::Inside);
+            } else if resp.hovered() {
+                p.rect_filled(rect, 12, theme::TILE);
+            }
+            let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+            let size_text = format_size(*size);
+            let r = p.text(pos2(rect.right() - 10.0, rect.top() + 15.0), Align2::RIGHT_CENTER, &size_text, theme::regular(13.0), theme::TEXT_2);
+            let clip = Rect::from_min_max(rect.min, pos2(r.left() - 8.0, rect.max.y));
+            p.with_clip_rect(clip).text(pos2(rect.left() + 10.0, rect.top() + 15.0), Align2::LEFT_CENTER, &name, theme::medium(13.0), theme::TEXT);
+            let disk = disk_of(&self.volumes, path).map(|v| v.total).filter(|t| *t > 0);
+            let frac = *size as f32 / disk.unwrap_or(largest) as f32;
+            let meter = Rect::from_min_size(pos2(rect.left() + 10.0, rect.top() + 26.0), vec2(rect.width() - 20.0, 8.0));
+            theme::dotted_meter(p, meter, frac, 4.0, 2.0, Color32::from_white_alpha(200), Color32::from_white_alpha(40));
+            if resp.on_hover_text(path.display().to_string()).clicked() && !active {
+                open = Some(path.clone());
+            }
+            ui.add_space(2.0);
+        }
+        open
     }
 
     /// Show `path` from the session on screen or a saved one when it lies inside it, otherwise scan it.
@@ -97,58 +257,73 @@ impl App {
     }
 }
 
-fn disk_card(ui: &mut Ui, vol: &Volume) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 66.0), Sense::click());
-    let fill = if resp.hovered() { Color32::from_rgb(0x34, 0x34, 0x38) } else { theme::CONTROL };
-    let p = ui.painter();
-    p.rect_filled(rect, 8, fill);
+/// Disks glow by kind; any disk over 90% full glows ember.
+fn disk_glow(vol: &Volume) -> Glow {
+    let used = vol.total.saturating_sub(vol.available);
+    if vol.total > 0 && used as f64 / vol.total as f64 > 0.9 {
+        return Glow::EMBER;
+    }
+    match vol.kind {
+        VolumeKind::Internal => Glow::VIOLET,
+        VolumeKind::External => Glow::INDIGO,
+        VolumeKind::Network => Glow::EMBER,
+    }
+}
+
+/// Name, free space in dot-matrix digits, and a dotted used-space meter. `alpha` fades it while
+/// the card slides away.
+fn disk_card_content(painter: &egui::Painter, rect: Rect, vol: &Volume, alpha: f32) {
+    let white = |a: f32| Color32::WHITE.gamma_multiply(a * alpha);
+    let pad = 14.0;
+    let circle = pos2(rect.right() - pad - 12.0, rect.top() + pad + 12.0);
     let icon = match vol.kind {
         VolumeKind::Internal => Icon::Disk,
         VolumeKind::External => Icon::External,
         VolumeKind::Network => Icon::Network,
     };
-    theme::draw_icon(p, Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(16.0, 16.0)), icon, theme::TEXT_2);
-    let clip = Rect::from_min_max(rect.min, pos2(rect.max.x - 8.0, rect.max.y));
-    p.with_clip_rect(clip).text(rect.min + vec2(34.0, 18.0), Align2::LEFT_CENTER, &vol.name, theme::medium(13.0), theme::TEXT);
+    painter.circle_filled(circle, 12.0, white(0.12));
+    theme::draw_icon(painter, Rect::from_center_size(circle, vec2(13.0, 13.0)), icon, white(0.85));
+    let name_clip = Rect::from_min_max(rect.min, pos2(circle.x - 18.0, rect.max.y));
+    painter.with_clip_rect(name_clip).text(pos2(rect.left() + pad, circle.y), Align2::LEFT_CENTER, &vol.name, theme::medium(13.0), white(0.92));
+
+    if vol.total == 0 {
+        // Nothing known about the size (some network shares): show where it comes from.
+        let clip = rect.shrink(pad);
+        painter.with_clip_rect(clip).text(rect.center(), Align2::CENTER_CENTER, &vol.source, theme::regular(12.0), white(0.7));
+        return;
+    }
+    let free = format_size(vol.available);
+    let (number, unit) = free.split_once(' ').unwrap_or((free.as_str(), ""));
+    let mut pitch = 6.2;
+    let max_w = rect.width() - 2.0 * pad;
+    if theme::dot_digits_width(number, pitch) > max_w {
+        pitch = max_w / theme::dot_digits_width(number, 1.0);
+    }
+    let w = theme::dot_digits_width(number, pitch);
+    let top = rect.top() + 62.0;
+    theme::dot_digits(painter, pos2(rect.center().x - w / 2.0, top), number, pitch, white(1.0), true);
+    painter.text(pos2(rect.center().x, top + 6.0 * pitch + 18.0), Align2::CENTER_CENTER, format!("{unit} free"), theme::regular(12.0), white(0.72));
+
     let used = vol.total.saturating_sub(vol.available);
-    let frac = used as f32 / vol.total.max(1) as f32;
-    let color = if frac > 0.9 { theme::WARN } else { theme::ACCENT };
-    let detail = match (vol.source.is_empty(), vol.total > 0) {
-        (true, _) => format!("{} of {} · {} free", format_size(used), format_size(vol.total), format_size(vol.available)),
-        (false, true) => format!("{} · {} free", vol.source, format_size(vol.available)),
-        (false, false) => vol.source.clone(),
-    };
-    if vol.total > 0 {
-        theme::meter(p, Rect::from_min_size(rect.min + vec2(10.0, 32.0), vec2(rect.width() - 20.0, 4.0)), frac, color);
-    }
-    p.with_clip_rect(clip).text(rect.min + vec2(10.0, 50.0), Align2::LEFT_CENTER, detail, theme::mono(10.5), theme::TEXT_3);
-    if resp.hovered() {
-        let button = Rect::from_min_size(pos2(rect.max.x - 52.0, rect.min.y + 8.0), vec2(44.0, 20.0));
-        p.rect(button, 5, theme::ACCENT, Stroke::NONE, egui::StrokeKind::Inside);
-        p.text(button.center(), Align2::CENTER_CENTER, "Scan", theme::medium(11.0), Color32::WHITE);
-    }
-    resp.on_hover_text(format!("Scan {}", vol.mount.display()))
+    let meter = Rect::from_min_size(pos2(rect.left() + pad, rect.bottom() - 22.0), vec2(rect.width() - 2.0 * pad, 12.0));
+    let caption_y = meter.top() - 10.0;
+    painter.text(pos2(meter.left(), caption_y), Align2::LEFT_CENTER, format!("{} used", format_size(used)), theme::regular(11.0), white(0.62));
+    painter.text(pos2(meter.right(), caption_y), Align2::RIGHT_CENTER, format_size(vol.total), theme::regular(11.0), white(0.62));
+    theme::dotted_meter(painter, meter, used as f32 / vol.total as f32, 6.0, 3.0, white(0.95), white(0.22));
 }
 
-fn sidebar_row(ui: &mut Ui, icon: Icon, label: &str, trailing: Option<&str>, active: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
-    let p = ui.painter();
-    if active {
-        p.rect_filled(rect, 6, theme::RAISED);
-    } else if resp.hovered() {
-        p.rect_filled(rect, 6, theme::CONTROL);
-    }
-    let (fg, fg2) = if active { (theme::TEXT, theme::TEXT_3) } else { (Color32::from_rgb(0xD4, 0xD4, 0xD8), theme::TEXT_4) };
-    let icon_rect = Rect::from_min_size(pos2(rect.min.x + 10.0, rect.center().y - 8.0), vec2(16.0, 16.0));
-    theme::draw_icon(p, icon_rect, icon, if active { theme::ACCENT } else { theme::TEXT_4 });
-    let mut right = rect.max.x - 10.0;
-    if let Some(t) = trailing {
-        let r = p.text(pos2(right, rect.center().y), Align2::RIGHT_CENTER, t, theme::mono(11.0), fg2);
-        right = r.min.x - 8.0;
-    }
-    let clip = Rect::from_min_max(rect.min, pos2(right, rect.max.y));
-    p.with_clip_rect(clip).text(pos2(rect.min.x + 34.0, rect.center().y), Align2::LEFT_CENTER, label, theme::regular(13.0), fg);
-    resp
+fn group_label(ui: &mut Ui, text: &str) {
+    ui.add_space(0.0);
+    ui.horizontal(|ui| {
+        ui.add_space(4.0);
+        ui.label(RichText::new(text).font(theme::medium(12.0)).color(theme::TEXT_3));
+    });
+    ui.add_space(4.0);
+}
+
+/// The disk `path` is on: the volume with the longest mount point containing it.
+fn disk_of<'a>(volumes: &'a [Volume], path: &Path) -> Option<&'a Volume> {
+    volumes.iter().filter(|v| path.starts_with(&v.mount)).max_by_key(|v| v.mount.as_os_str().len())
 }
 
 pub(super) fn load_places() -> Vec<(Icon, &'static str, PathBuf)> {

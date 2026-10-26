@@ -181,6 +181,9 @@ pub struct App {
     anim: Option<Transition>,
     repo_sort: repos::Sort,
     outline_sort: list::OutlineSort,
+    /// Disk shown in the sidebar carousel, and the drag offset while it is being swiped.
+    disk_index: usize,
+    disk_drag: f32,
 }
 
 impl App {
@@ -193,6 +196,8 @@ impl App {
             volumes,
             volume_rx,
             places: load_places(),
+            disk_index: 0,
+            disk_drag: 0.0,
             recent: Vec::new(),
             session: None,
             saved: Vec::new(),
@@ -744,9 +749,9 @@ impl eframe::App for App {
         }
 
         egui::SidePanel::left("sidebar")
-            .exact_width(236.0)
+            .exact_width(268.0)
             .resizable(false)
-            .frame(theme::frame(theme::SIDEBAR, Margin { left: 10, right: 10, top: 16, bottom: 14 }))
+            .frame(theme::frame(theme::INK, Margin { left: 12, right: 12, top: 14, bottom: 12 }))
             .show(ctx, |ui| self.sidebar(ui));
 
         // After the sidebar, whose clicks can switch sessions or bring a scan's progress back.
@@ -767,6 +772,7 @@ impl eframe::App for App {
             }
         });
         self.apply(action);
+        footer::drop_highlight(ctx);
     }
 }
 

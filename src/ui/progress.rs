@@ -102,14 +102,12 @@ pub struct ScanAnim {
     pub fraction: f64,
     pub files: f64,
     pub bytes: f64,
-    pub file_rate: f64,
-    pub byte_rate: f64,
     pub eta: Eta,
 }
 
 impl ScanAnim {
     pub fn new() -> Self {
-        Self { fraction: 0.0, files: 0.0, bytes: 0.0, file_rate: 0.0, byte_rate: 0.0, eta: Eta::default() }
+        Self { fraction: 0.0, files: 0.0, bytes: 0.0, eta: Eta::default() }
     }
 
     /// Advance by `dt` seconds towards the live counters at `elapsed` seconds into the scan.
@@ -117,18 +115,10 @@ impl ScanAnim {
         let glide = |cur: f64, target: f64| approach(cur, target, dt, GLIDE_TAU);
         self.files = glide(self.files, files as f64);
         self.bytes = glide(self.bytes, bytes as f64);
-        let secs = elapsed.max(0.001);
-        self.file_rate = glide(self.file_rate, files as f64 / secs);
-        self.byte_rate = glide(self.byte_rate, bytes as f64 / secs);
         if let Some(total) = total {
             self.fraction = glide(self.fraction, percent(bytes, total) as f64);
             self.eta.update(bytes, elapsed);
         }
-    }
-
-    /// Whole percent to display.
-    pub fn percent(&self) -> u32 {
-        (self.fraction * 100.0).floor() as u32
     }
 }
 
@@ -254,7 +244,6 @@ mod tests {
             a.step(1000, 5000, Some(5000), i as f64 * 0.05, 0.05);
         }
         assert!((a.fraction - 0.99).abs() < 0.01);
-        assert_eq!(a.percent(), 99);
         assert!((a.files - 1000.0).abs() < 1.0);
     }
 }

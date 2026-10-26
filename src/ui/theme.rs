@@ -22,6 +22,12 @@ pub const TEXT_3: Color32 = Color32::from_rgb(0x9A, 0x9A, 0xA0);
 pub const TEXT_4: Color32 = Color32::from_rgb(0x8A, 0x8A, 0x90);
 pub const ACCENT: Color32 = Color32::from_rgb(0x0A, 0x84, 0xFF);
 pub const WARN: Color32 = Color32::from_rgb(0xF0, 0xB3, 0x5A);
+/// Near-black behind the sidebar's glowing tiles.
+pub const INK: Color32 = Color32::from_rgb(0x0C, 0x0C, 0x0E);
+pub const TILE: Color32 = Color32::from_rgb(0x17, 0x17, 0x1A);
+pub const TILE_HI: Color32 = Color32::from_rgb(0x20, 0x20, 0x24);
+/// Marker on dotted meters.
+pub const LIME: Color32 = Color32::from_rgb(0xD9, 0xF2, 0x5C);
 
 /// Muted per-folder palette used by the sunburst (one colour per top-level item).
 pub const PALETTE: [Color32; 13] = [
@@ -165,32 +171,184 @@ pub fn meter(painter: &Painter, rect: Rect, frac: f32, color: Color32) {
     }
 }
 
-/// Rounded progress bar with a soft accent glow. `fraction` None draws an indeterminate segment
-/// sweeping back and forth; `time` is the UI clock in seconds.
-pub fn glow_progress(ui: &mut Ui, rect: Rect, fraction: Option<f32>, time: f64) {
-    const SWEEP_SECS: f64 = 1.6;
-    let painter = ui.painter();
-    let r = (rect.height() / 2.0).round() as u8;
-    painter.rect_filled(rect, r, RAISED);
-    let fill = match fraction {
-        Some(f) => {
-            let mut fill = rect;
-            fill.set_width(rect.width() * f.clamp(0.0, 1.0));
-            fill
-        }
-        None => {
-            let phase = (time / SWEEP_SECS).rem_euclid(2.0);
-            let t = if phase < 1.0 { phase } else { 2.0 - phase } as f32;
-            let eased = t * t * (3.0 - 2.0 * t);
-            let w = rect.width() * 0.3;
-            Rect::from_min_size(pos2(rect.left() + (rect.width() - w) * eased, rect.top()), vec2(w, rect.height()))
-        }
+/// Tint of a glowing tile: a hot colour spilling down from the top edge over a deep base, and the
+/// colour of the inner rim.
+#[derive(Clone, Copy)]
+pub struct Glow {
+    hot: Color32,
+    deep: Color32,
+    rim: Color32,
+}
+
+impl Glow {
+    pub const VIOLET: Glow = Glow { hot: Color32::from_rgb(0xD6, 0x60, 0xE2), deep: Color32::from_rgb(0x3B, 0x18, 0x44), rim: Color32::from_rgb(0xE8, 0x8C, 0xFF) };
+    pub const INDIGO: Glow = Glow { hot: Color32::from_rgb(0x68, 0x76, 0xFF), deep: Color32::from_rgb(0x1B, 0x1E, 0x4C), rim: Color32::from_rgb(0x8C, 0x96, 0xFF) };
+    pub const EMBER: Glow = Glow { hot: Color32::from_rgb(0xFF, 0x78, 0x40), deep: Color32::from_rgb(0x4A, 0x1C, 0x10), rim: Color32::from_rgb(0xFF, 0x96, 0x64) };
+}
+
+/// Rounded tile lit from the top edge, with a soft inner rim. `bg` is the colour behind the tile,
+/// used to mask the gradient's square corners. `strength` scales the glow (1 = full).
+pub fn glow_tile(painter: &Painter, rect: Rect, radius: f32, glow: Glow, bg: Color32, strength: f32) {
+    const BOTTOM: Color32 = Color32::from_rgb(0x0D, 0x0A, 0x10);
+    const COLS: usize = 6;
+    const ROWS: usize = 14;
+    let hot_alpha = 0.85 * strength;
+    let color_at = |p: Pos2| {
+        let t = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+        let base = mix(mix(glow.deep, BOTTOM, t), bg, 1.0 - strength);
+        // Elliptical hot spot centred just above the top edge.
+        let dx = (p.x - rect.center().x) / (1.2 * rect.width());
+        let dy = (p.y - (rect.top() - 0.1 * rect.height())) / (0.7 * rect.height());
+        let a = (1.0 - (dx * dx + dy * dy).sqrt() / 0.62).clamp(0.0, 1.0) * hot_alpha;
+        mix(base, glow.hot, a)
     };
-    if fill.width() > 0.5 {
-        let halo = Shadow { offset: [0, 0], blur: 6, spread: 0, color: ACCENT.gamma_multiply(0.25) };
-        painter.with_clip_rect(rect.expand(6.0)).add(halo.as_shape(fill, r));
-        painter.rect_filled(fill, r, ACCENT);
+    let mut mesh = egui::Mesh::default();
+    for row in 0..=ROWS {
+        for col in 0..=COLS {
+            let p = pos2(
+                rect.left() + rect.width() * col as f32 / COLS as f32,
+                rect.top() + rect.height() * row as f32 / ROWS as f32,
+            );
+            mesh.colored_vertex(p, color_at(p));
+        }
     }
+    let idx = |row: usize, col: usize| (row * (COLS + 1) + col) as u32;
+    for row in 0..ROWS {
+        for col in 0..COLS {
+            mesh.add_triangle(idx(row, col), idx(row, col + 1), idx(row + 1, col));
+            mesh.add_triangle(idx(row, col + 1), idx(row + 1, col + 1), idx(row + 1, col));
+        }
+    }
+    painter.add(Shape::mesh(mesh));
+    mask_corners(painter, rect, radius, bg);
+
+    // Inner rim: strokes stepping inwards, fading out.
+    const RIM_STEPS: usize = 7;
+    for i in 0..RIM_STEPS {
+        let f = 1.0 - i as f32 / RIM_STEPS as f32;
+        let r = rect.shrink(i as f32 + 0.5);
+        let alpha = (f * f * 0.5 * strength * 255.0) as u8;
+        let rim = Color32::from_rgba_unmultiplied(glow.rim.r(), glow.rim.g(), glow.rim.b(), alpha);
+        painter.rect_stroke(r, (radius - i as f32).max(0.0), Stroke::new(1.0, rim), StrokeKind::Middle);
+    }
+    // Crisp highlight on the outer edge, brighter along the top.
+    painter.rect_stroke(rect.shrink(0.5), radius, Stroke::new(1.0, Color32::from_white_alpha(20)), StrokeKind::Middle);
+    let top = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.min.y + radius));
+    painter
+        .with_clip_rect(top)
+        .rect_stroke(rect.shrink(0.5), radius, Stroke::new(1.0, Color32::from_white_alpha((40.0 * strength) as u8)), StrokeKind::Middle);
+}
+
+/// Paint `bg` over the parts of `rect` outside its rounded corners.
+fn mask_corners(painter: &Painter, rect: Rect, radius: f32, bg: Color32) {
+    const SEGMENTS: usize = 8;
+    let corners = [
+        (rect.left_top(), pos2(rect.left() + radius, rect.top() + radius), std::f32::consts::PI),
+        (rect.right_top(), pos2(rect.right() - radius, rect.top() + radius), 1.5 * std::f32::consts::PI),
+        (rect.right_bottom(), pos2(rect.right() - radius, rect.bottom() - radius), 0.0),
+        (rect.left_bottom(), pos2(rect.left() + radius, rect.bottom() - radius), 0.5 * std::f32::consts::PI),
+    ];
+    for (corner, centre, start) in corners {
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(corner, bg);
+        for s in 0..=SEGMENTS {
+            let a = start + std::f32::consts::FRAC_PI_2 * s as f32 / SEGMENTS as f32;
+            mesh.colored_vertex(centre + vec2(a.cos(), a.sin()) * radius, bg);
+        }
+        for s in 0..SEGMENTS as u32 {
+            mesh.add_triangle(0, s + 1, s + 2);
+        }
+        painter.add(Shape::mesh(mesh));
+    }
+}
+
+/// 5×7 dot-matrix glyphs, one row per byte, high bit on the left (of five).
+fn dot_glyph(c: char) -> Option<[u8; 7]> {
+    Some(match c {
+        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+        '.' | ',' => [0, 0, 0, 0, 0, 0, 0b00100],
+        _ => return None,
+    })
+}
+
+/// Columns a dot-matrix character takes, without the gap after it.
+fn dot_columns(c: char) -> usize {
+    if matches!(c, '.' | ',') { 1 } else { 5 }
+}
+
+/// Width of `text` drawn by [`dot_digits`] with dots `pitch` apart.
+pub fn dot_digits_width(text: &str, pitch: f32) -> f32 {
+    let cols: usize = text.chars().filter(|c| dot_glyph(*c).is_some()).map(|c| dot_columns(c) + 1).sum();
+    (cols.saturating_sub(1)) as f32 * pitch
+}
+
+/// Draw digits as a dot matrix with its top-left dot centred at `origin`; `glow` adds a faint halo.
+pub fn dot_digits(painter: &Painter, origin: Pos2, text: &str, pitch: f32, color: Color32, glow: bool) {
+    let radius = pitch * 0.36;
+    let mut x = origin.x;
+    for c in text.chars() {
+        let Some(rows) = dot_glyph(c) else { continue };
+        // Narrow glyphs keep only their middle column.
+        let (first, cols) = if dot_columns(c) == 1 { (2, 1) } else { (0, 5) };
+        for (row, bits) in rows.iter().enumerate() {
+            for col in 0..cols {
+                if bits & (0b10000 >> (first + col)) != 0 {
+                    let p = pos2(x + col as f32 * pitch, origin.y + row as f32 * pitch);
+                    if glow {
+                        painter.circle_filled(p, radius * 1.7, color.gamma_multiply(0.08));
+                    }
+                    painter.circle_filled(p, radius, color);
+                }
+            }
+        }
+        x += (cols + 1) as f32 * pitch;
+    }
+}
+
+/// A row of dots, lit up to `fraction`, with a lime marker where the lit run ends.
+pub fn dotted_meter(painter: &Painter, rect: Rect, fraction: f32, pitch: f32, dot: f32, lit: Color32, unlit: Color32) {
+    let n = ((rect.width() / pitch).floor() as usize).max(2);
+    let on = ((fraction.clamp(0.0, 1.0) * n as f32).round() as usize).min(n);
+    let y = rect.center().y;
+    for i in 0..n {
+        let p = pos2(rect.left() + dot / 2.0 + i as f32 * pitch, y);
+        painter.circle_filled(p, dot / 2.0, if i < on { lit } else { unlit });
+    }
+    if on > 0 {
+        let x = rect.left() + dot / 2.0 + (on as f32 - 0.5) * pitch;
+        let marker = Rect::from_center_size(pos2(x, y), vec2(dot, rect.height()));
+        painter.rect_filled(marker.expand(1.5), 2, LIME.gamma_multiply(0.25));
+        painter.rect_filled(marker, 2, LIME);
+    }
+}
+
+/// Round icon button (sidebar dock).
+pub fn circle_button(ui: &mut Ui, icon: Icon, enabled: bool, tooltip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(34.0, 34.0), if enabled { Sense::click() } else { Sense::hover() });
+    let fill = if enabled && resp.hovered() { Color32::from_white_alpha(36) } else { Color32::from_white_alpha(22) };
+    ui.painter().circle_filled(rect.center(), 17.0, fill);
+    let color = if enabled { TEXT } else { Color32::from_rgb(0x5E, 0x5E, 0x64) };
+    draw_icon(ui.painter(), Rect::from_center_size(rect.center(), vec2(15.0, 15.0)), icon, color);
+    resp.on_hover_text(tooltip)
+}
+
+/// Fully rounded translucent button.
+pub fn pill_button(ui: &mut Ui, text: &str, size: egui::Vec2) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if resp.hovered() { Color32::from_white_alpha(30) } else { Color32::from_white_alpha(18) };
+    let r = (size.y / 2.0).round() as u8;
+    ui.painter().rect(rect, r, fill, Stroke::new(1.0, Color32::from_white_alpha(14)), StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, medium(13.0), TEXT);
+    resp
 }
 
 /// Segmented control. Returns the newly picked index, if any.
@@ -280,6 +438,7 @@ pub enum Icon {
     Search,
     FolderSolid,
     File,
+    Rescan,
 }
 
 /// Stroke icons drawn in a 16×16 design grid scaled to `rect`.
@@ -348,6 +507,17 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             // Filled folder: tab plus body.
             painter.rect_filled(Rect::from_min_max(p(1.5, 3.0), p(6.5, 6.0)), 1.0 * s, color);
             painter.rect_filled(Rect::from_min_max(p(1.5, 4.5), p(14.5, 13.0)), 1.5 * s, color);
+        }
+        Icon::Rescan => {
+            // Circular arrow: most of a ring with an arrowhead at its open end.
+            let pts: Vec<Pos2> = (0..=20)
+                .map(|i| {
+                    let a = 0.25 * std::f32::consts::PI + 1.6 * std::f32::consts::PI * i as f32 / 20.0;
+                    p(8.0 + 5.0 * a.cos(), 8.0 - 5.0 * a.sin())
+                })
+                .collect();
+            line(pts);
+            line(vec![p(9.5, 1.8), p(11.6, 4.5), p(8.6, 5.6)]);
         }
         Icon::File => {
             // Page outline with a folded corner.
