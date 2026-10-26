@@ -19,7 +19,7 @@ impl App {
             if cfg!(target_os = "macos") {
                 ui.add_space(64.0);
             }
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 6.0;
             if theme::icon_button(ui, Icon::Back, self.s().is_some_and(|s| !s.back.is_empty() || s.type_filter.is_some()), "Back  ⌘[").clicked() {
                 self.back_or_close_type_list();
             }
@@ -126,13 +126,13 @@ impl App {
         // Slim while idle, roomier while typing; eased so the tabs slide instead of jumping.
         let active = ui.memory(|m| m.has_focus(search_id())) || !self.search.is_empty();
         let width = ui.ctx().animate_value_with_time(search_id().with("width"), if active { 200.0 } else { 140.0 }, 0.15);
-        let border = if active { theme::LINE_STRONG } else { Color32::from_rgb(0x38, 0x38, 0x3B) };
-        // Same fill, border, height and radius as the view tabs beside it.
+        let border = if active { Color32::from_white_alpha(40) } else { Color32::from_white_alpha(16) };
+        // Same fill, border, height and pill shape as the view switcher beside it.
         egui::Frame::new()
-            .fill(theme::FIELD)
+            .fill(Color32::from_rgb(0x14, 0x14, 0x17))
             .stroke(Stroke::new(1.0, border))
-            .corner_radius(7)
-            .inner_margin(Margin::symmetric(8, 3))
+            .corner_radius(12)
+            .inner_margin(Margin::symmetric(10, 3))
             .show(ui, |ui| {
                 // One 18 pt row: left to right even though the toolbar lays out from the right (so the
                 // icon leads), and no taller than the tabs despite the theme's 26 pt minimum control height.

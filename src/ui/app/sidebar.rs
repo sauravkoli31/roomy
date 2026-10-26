@@ -24,12 +24,12 @@ impl App {
     pub(super) fn sidebar(&mut self, ui: &mut Ui) {
         let mut open_target = self.disk_carousel(ui);
         ui.add_space(18.0);
-        group_label(ui, "Locations");
+        theme::group_label(ui, "Locations");
         open_target = open_target.or(self.location_tiles(ui));
 
         if !self.recent.is_empty() {
             ui.add_space(16.0);
-            group_label(ui, "Recent");
+            theme::group_label(ui, "Recent");
             let room = ui.available_height() - DOCK_HEIGHT - 12.0 - if self.error.is_some() { 40.0 } else { 0.0 };
             egui::ScrollArea::vertical().max_height(room.max(0.0)).auto_shrink([false, true]).show(ui, |ui| {
                 open_target = open_target.take().or(self.recent_rows(ui));
@@ -103,7 +103,7 @@ impl App {
             let strength = (1.0 - 0.4 * near) * if hovered { 1.0 } else { 0.9 };
             theme::glow_tile(&painter, rect, CARD_RADIUS, disk_glow(vol), theme::INK, strength);
             if d.abs() < 0.5 {
-                disk_card_content(&painter, rect, vol, 1.0 - 2.0 * d.abs());
+                disk_card_content(&painter, rect, vol, 1.0 - 2.0 * d.abs(), 6.2);
             }
         }
 
@@ -218,7 +218,7 @@ impl App {
             let disk = disk_of(&self.volumes, path).map(|v| v.total).filter(|t| *t > 0);
             let frac = *size as f32 / disk.unwrap_or(largest) as f32;
             let meter = Rect::from_min_size(pos2(rect.left() + 10.0, rect.top() + 26.0), vec2(rect.width() - 20.0, 8.0));
-            theme::dotted_meter(p, meter, frac, 4.0, 2.0, Color32::from_white_alpha(200), Color32::from_white_alpha(40));
+            theme::dotted_meter(p, meter, frac, 4.0, 2.0, Color32::from_white_alpha(200), Color32::from_white_alpha(40), true);
             if resp.on_hover_text(path.display().to_string()).clicked() && !active {
                 open = Some(path.clone());
             }
@@ -258,7 +258,7 @@ impl App {
 }
 
 /// Disks glow by kind; any disk over 90% full glows ember.
-fn disk_glow(vol: &Volume) -> Glow {
+pub(super) fn disk_glow(vol: &Volume) -> Glow {
     let used = vol.total.saturating_sub(vol.available);
     if vol.total > 0 && used as f64 / vol.total as f64 > 0.9 {
         return Glow::EMBER;
@@ -271,8 +271,8 @@ fn disk_glow(vol: &Volume) -> Glow {
 }
 
 /// Name, free space in dot-matrix digits, and a dotted used-space meter. `alpha` fades it while
-/// the card slides away.
-fn disk_card_content(painter: &egui::Painter, rect: Rect, vol: &Volume, alpha: f32) {
+/// the card slides away; `pitch` is the digits' dot spacing, shrunk if they don't fit.
+pub(super) fn disk_card_content(painter: &egui::Painter, rect: Rect, vol: &Volume, alpha: f32, pitch: f32) {
     let white = |a: f32| Color32::WHITE.gamma_multiply(a * alpha);
     let pad = 14.0;
     let circle = pos2(rect.right() - pad - 12.0, rect.top() + pad + 12.0);
@@ -294,13 +294,16 @@ fn disk_card_content(painter: &egui::Painter, rect: Rect, vol: &Volume, alpha: f
     }
     let free = format_size(vol.available);
     let (number, unit) = free.split_once(' ').unwrap_or((free.as_str(), ""));
-    let mut pitch = 6.2;
+    let mut pitch = pitch;
     let max_w = rect.width() - 2.0 * pad;
     if theme::dot_digits_width(number, pitch) > max_w {
         pitch = max_w / theme::dot_digits_width(number, 1.0);
     }
     let w = theme::dot_digits_width(number, pitch);
-    let top = rect.top() + 62.0;
+    // Centre digits and unit between the header and the meter's caption.
+    let (above, below) = (circle.y + 12.0, rect.bottom() - 42.0);
+    let block = 6.0 * pitch + 26.0;
+    let top = (above + below - block) / 2.0;
     theme::dot_digits(painter, pos2(rect.center().x - w / 2.0, top), number, pitch, white(1.0), true);
     painter.text(pos2(rect.center().x, top + 6.0 * pitch + 18.0), Align2::CENTER_CENTER, format!("{unit} free"), theme::regular(12.0), white(0.72));
 
@@ -309,16 +312,7 @@ fn disk_card_content(painter: &egui::Painter, rect: Rect, vol: &Volume, alpha: f
     let caption_y = meter.top() - 10.0;
     painter.text(pos2(meter.left(), caption_y), Align2::LEFT_CENTER, format!("{} used", format_size(used)), theme::regular(11.0), white(0.62));
     painter.text(pos2(meter.right(), caption_y), Align2::RIGHT_CENTER, format_size(vol.total), theme::regular(11.0), white(0.62));
-    theme::dotted_meter(painter, meter, used as f32 / vol.total as f32, 6.0, 3.0, white(0.95), white(0.22));
-}
-
-fn group_label(ui: &mut Ui, text: &str) {
-    ui.add_space(0.0);
-    ui.horizontal(|ui| {
-        ui.add_space(4.0);
-        ui.label(RichText::new(text).font(theme::medium(12.0)).color(theme::TEXT_3));
-    });
-    ui.add_space(4.0);
+    theme::dotted_meter(painter, meter, used as f32 / vol.total as f32, 6.0, 3.0, white(0.95), white(0.22), true);
 }
 
 /// The disk `path` is on: the volume with the longest mount point containing it.

@@ -12,7 +12,6 @@ pub const BAR: Color32 = Color32::from_rgb(0x25, 0x25, 0x27);
 pub const SIDEBAR: Color32 = Color32::from_rgb(0x23, 0x23, 0x25);
 pub const FIELD: Color32 = Color32::from_rgb(0x1A, 0x1A, 0x1C);
 pub const CONTROL: Color32 = Color32::from_rgb(0x2E, 0x2E, 0x31);
-pub const CARD: Color32 = Color32::from_rgb(0x2A, 0x2A, 0x2D);
 pub const RAISED: Color32 = Color32::from_rgb(0x3A, 0x3A, 0x3E);
 pub const LINE: Color32 = Color32::from_rgb(0x33, 0x33, 0x36);
 pub const LINE_STRONG: Color32 = Color32::from_rgb(0x44, 0x44, 0x4A);
@@ -155,20 +154,15 @@ pub fn frame(fill: Color32, margin: Margin) -> egui::Frame {
     egui::Frame::new().fill(fill).inner_margin(margin)
 }
 
+/// Sentence-case group label for the sidebar and inspector ("Largest inside").
+pub fn group_label(ui: &mut Ui, text: &str) {
+    ui.label(egui::RichText::new(text).font(medium(12.0)).color(TEXT_3));
+    ui.add_space(2.0);
+}
+
 /// Small uppercase section header ("LOCATIONS").
 pub fn section_label(ui: &mut Ui, text: &str) {
     ui.label(egui::RichText::new(text.to_uppercase()).font(semibold(10.5)).color(TEXT_4).extra_letter_spacing(0.7));
-}
-
-/// Thin rounded progress track.
-pub fn meter(painter: &Painter, rect: Rect, frac: f32, color: Color32) {
-    let r = (rect.height() / 2.0).round() as u8;
-    painter.rect_filled(rect, r, RAISED);
-    let mut fill = rect;
-    fill.set_width(rect.width() * frac.clamp(0.0, 1.0));
-    if fill.width() > 0.5 {
-        painter.rect_filled(fill, r, color);
-    }
 }
 
 /// Tint of a glowing tile: a hot colour spilling down from the top edge over a deep base, and the
@@ -184,6 +178,11 @@ impl Glow {
     pub const VIOLET: Glow = Glow { hot: Color32::from_rgb(0xD6, 0x60, 0xE2), deep: Color32::from_rgb(0x3B, 0x18, 0x44), rim: Color32::from_rgb(0xE8, 0x8C, 0xFF) };
     pub const INDIGO: Glow = Glow { hot: Color32::from_rgb(0x68, 0x76, 0xFF), deep: Color32::from_rgb(0x1B, 0x1E, 0x4C), rim: Color32::from_rgb(0x8C, 0x96, 0xFF) };
     pub const EMBER: Glow = Glow { hot: Color32::from_rgb(0xFF, 0x78, 0x40), deep: Color32::from_rgb(0x4A, 0x1C, 0x10), rim: Color32::from_rgb(0xFF, 0x96, 0x64) };
+
+    /// A glow in any colour, such as a sunburst wedge's.
+    pub fn tinted(c: Color32) -> Glow {
+        Glow { hot: c, deep: mix(c, Color32::BLACK, 0.72), rim: mix(c, Color32::WHITE, 0.35) }
+    }
 }
 
 /// Rounded tile lit from the top edge, with a soft inner rim. `bg` is the colour behind the tile,
@@ -314,8 +313,9 @@ pub fn dot_digits(painter: &Painter, origin: Pos2, text: &str, pitch: f32, color
     }
 }
 
-/// A row of dots, lit up to `fraction`, with a lime marker where the lit run ends.
-pub fn dotted_meter(painter: &Painter, rect: Rect, fraction: f32, pitch: f32, dot: f32, lit: Color32, unlit: Color32) {
+/// A row of dots, lit up to `fraction`, with a lime marker where the lit run ends when `marker`.
+#[allow(clippy::too_many_arguments)]
+pub fn dotted_meter(painter: &Painter, rect: Rect, fraction: f32, pitch: f32, dot: f32, lit: Color32, unlit: Color32, marker: bool) {
     let n = ((rect.width() / pitch).floor() as usize).max(2);
     let on = ((fraction.clamp(0.0, 1.0) * n as f32).round() as usize).min(n);
     let y = rect.center().y;
@@ -323,11 +323,44 @@ pub fn dotted_meter(painter: &Painter, rect: Rect, fraction: f32, pitch: f32, do
         let p = pos2(rect.left() + dot / 2.0 + i as f32 * pitch, y);
         painter.circle_filled(p, dot / 2.0, if i < on { lit } else { unlit });
     }
-    if on > 0 {
+    if marker && on > 0 {
         let x = rect.left() + dot / 2.0 + (on as f32 - 0.5) * pitch;
         let marker = Rect::from_center_size(pos2(x, y), vec2(dot, rect.height()));
         painter.rect_filled(marker.expand(1.5), 2, LIME.gamma_multiply(0.25));
         painter.rect_filled(marker, 2, LIME);
+    }
+}
+
+/// A disc of dots around `center`, leaving `hole` (centred) empty for a readout. With a
+/// `progress`, that share of the dots lights up from the bottom; without one they pulse slowly.
+pub fn dot_field(painter: &Painter, center: Pos2, radius: f32, pitch: f32, hole: egui::Vec2, progress: Option<f32>, time: f64) {
+    let mut dots = Vec::new();
+    let steps = (radius / pitch).floor() as i32;
+    for iy in -steps..=steps {
+        for ix in -steps..=steps {
+            let off = vec2(ix as f32, iy as f32) * pitch;
+            if off.length() <= radius {
+                dots.push(off);
+            }
+        }
+    }
+    // Bottom row first, so lighting the first `lit` dots fills the disc from the bottom up.
+    dots.sort_by(|a, b| b.y.total_cmp(&a.y));
+    let lit = progress.map_or(0, |p| (p.clamp(0.0, 1.0) * dots.len() as f32).round() as usize);
+    for (i, off) in dots.iter().enumerate() {
+        if off.x.abs() < hole.x / 2.0 && off.y.abs() < hole.y / 2.0 {
+            continue;
+        }
+        let edge = 1.0 - off.length() / radius;
+        let alpha = if i < lit {
+            0.95
+        } else if progress.is_none() {
+            let wave = ((time * 1.6 - off.length() as f64 * 0.04).sin() * 0.5 + 0.5) as f32;
+            0.1 + 0.3 * edge + 0.25 * wave
+        } else {
+            0.12 + 0.35 * edge
+        };
+        painter.circle_filled(center + *off, 1.3, Color32::WHITE.gamma_multiply(alpha));
     }
 }
 
@@ -351,6 +384,26 @@ pub fn pill_button(ui: &mut Ui, text: &str, size: egui::Vec2) -> Response {
     resp
 }
 
+/// White pill for the one main action on a screen.
+pub fn solid_pill_button(ui: &mut Ui, text: &str, size: egui::Vec2) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let fill = if resp.is_pointer_button_down_on() {
+        Color32::from_rgb(0xD8, 0xD8, 0xDC)
+    } else if resp.hovered() {
+        Color32::from_rgb(0xEC, 0xEC, 0xEE)
+    } else {
+        Color32::WHITE
+    };
+    ui.painter().rect_filled(rect, (size.y / 2.0).round() as u8, fill);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, medium(13.0), INK);
+    resp
+}
+
+/// Width a pill needs for `text`.
+pub fn pill_width(ui: &Ui, text: &str) -> f32 {
+    ui.painter().layout_no_wrap(text.to_owned(), medium(13.0), TEXT).size().x + 36.0
+}
+
 /// Segmented control. Returns the newly picked index, if any.
 pub fn segmented(ui: &mut Ui, labels: &[&str], selected: usize) -> Option<usize> {
     segmented_enabled(ui, labels, selected, true)
@@ -365,19 +418,20 @@ pub fn segmented_enabled(ui: &mut Ui, labels: &[&str], selected: usize, enabled:
         .collect();
     let total = widths.iter().sum::<f32>() + 4.0 + 2.0 * (labels.len() as f32 - 1.0);
     let (outer, _) = ui.allocate_exact_size(vec2(total, 24.0), Sense::hover());
-    ui.painter().rect(outer, 7, FIELD, Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x3B)), StrokeKind::Inside);
+    ui.painter().rect(outer, 12, Color32::from_rgb(0x14, 0x14, 0x17), Stroke::new(1.0, Color32::from_white_alpha(16)), StrokeKind::Inside);
     let mut x = outer.min.x + 2.0;
     let mut picked = None;
     for (i, (label, w)) in labels.iter().zip(&widths).enumerate() {
         let r = Rect::from_min_size(pos2(x, outer.min.y + 2.0), vec2(*w, outer.height() - 4.0));
         let resp = ui.interact(r, ui.id().with(("seg", i)), if enabled { Sense::click() } else { Sense::hover() });
         let on = i == selected;
+        // The picked segment is a white pill; it stays grey while there is nothing to switch.
         if on {
-            ui.painter().rect_filled(r, 5, RAISED);
+            ui.painter().rect_filled(r, 10, if enabled { Color32::WHITE } else { RAISED });
         } else if enabled && resp.hovered() {
-            ui.painter().rect_filled(r, 5, Color32::from_rgb(0x2A, 0x2A, 0x2D));
+            ui.painter().rect_filled(r, 10, Color32::from_white_alpha(16));
         }
-        let color = if !enabled { Color32::from_rgb(0x5E, 0x5E, 0x64) } else if on { Color32::WHITE } else { TEXT_2 };
+        let color = if !enabled { Color32::from_rgb(0x5E, 0x5E, 0x64) } else if on { INK } else { TEXT_2 };
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font.clone(), color);
         if enabled && resp.clicked() {
             picked = Some(i);
@@ -387,30 +441,18 @@ pub fn segmented_enabled(ui: &mut Ui, labels: &[&str], selected: usize, enabled:
     picked
 }
 
-/// Flat icon button (toolbar back/forward etc.).
+/// Round icon button (toolbar back/forward etc.).
 pub fn icon_button(ui: &mut Ui, icon: Icon, enabled: bool, tooltip: &str) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
-    if enabled && resp.hovered() {
-        ui.painter().rect_filled(rect, 6, CONTROL);
-    }
-    let color = if enabled { TEXT_2 } else { Color32::from_rgb(0x5E, 0x5E, 0x64) };
-    draw_icon(ui.painter(), Rect::from_center_size(rect.center(), vec2(14.0, 14.0)), icon, color);
-    resp.on_hover_text(tooltip)
-}
-
-/// Filled call-to-action button.
-pub fn primary_button(ui: &mut Ui, text: &str, size: egui::Vec2) -> Response {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let fill = if resp.is_pointer_button_down_on() {
-        mix(ACCENT, Color32::BLACK, 0.15)
-    } else if resp.hovered() {
-        mix(ACCENT, Color32::WHITE, 0.1)
-    } else {
-        ACCENT
+    let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
+    let fill = match (enabled, resp.hovered()) {
+        (false, _) => Color32::from_white_alpha(8),
+        (true, false) => Color32::from_white_alpha(18),
+        (true, true) => Color32::from_white_alpha(34),
     };
-    ui.painter().rect_filled(rect, 7, fill);
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, medium(13.0), Color32::WHITE);
-    resp
+    ui.painter().circle_filled(rect.center(), 12.0, fill);
+    let color = if enabled { TEXT } else { Color32::from_rgb(0x55, 0x55, 0x5C) };
+    draw_icon(ui.painter(), Rect::from_center_size(rect.center(), vec2(12.0, 12.0)), icon, color);
+    resp.on_hover_text(tooltip)
 }
 
 /// Outlined secondary button.
@@ -439,6 +481,7 @@ pub enum Icon {
     FolderSolid,
     File,
     Rescan,
+    Close,
 }
 
 /// Stroke icons drawn in a 16×16 design grid scaled to `rect`.
@@ -518,6 +561,10 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
                 .collect();
             line(pts);
             line(vec![p(9.5, 1.8), p(11.6, 4.5), p(8.6, 5.6)]);
+        }
+        Icon::Close => {
+            line(vec![p(4.0, 4.0), p(12.0, 12.0)]);
+            line(vec![p(12.0, 4.0), p(4.0, 12.0)]);
         }
         Icon::File => {
             // Page outline with a folded corner.

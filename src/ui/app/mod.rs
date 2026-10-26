@@ -738,7 +738,7 @@ impl eframe::App for App {
         egui::TopBottomPanel::top("toolbar")
             // Matches the macOS title bar so every control shares the traffic lights' centre line.
             .exact_height(32.0)
-            .frame(theme::frame(theme::BAR, Margin::symmetric(14, 0)))
+            .frame(theme::frame(theme::INK, Margin::symmetric(14, 0)))
             .show(ctx, |ui| self.toolbar(ui));
 
         if self.session.is_some() || self.scan.is_some() {
@@ -760,12 +760,14 @@ impl eframe::App for App {
             egui::SidePanel::right("inspector")
                 .exact_width(300.0)
                 .resizable(false)
-                .frame(theme::frame(theme::SIDEBAR, Margin::same(20)))
+                .frame(theme::frame(theme::INK, Margin::same(16)))
                 .show(ctx, |ui| self.inspector(ui));
         }
 
         let mut action = Interaction::default();
-        egui::CentralPanel::default().frame(theme::frame(theme::BG, Margin::same(16))).show(ctx, |ui| {
+        // Near-black while scanning, so the progress panel's glow reads.
+        let fill = if main_area == MainArea::Progress { theme::INK } else { theme::BG };
+        egui::CentralPanel::default().frame(theme::frame(fill, Margin::same(16))).show(ctx, |ui| {
             match main_area {
                 MainArea::Session => action = self.content(ui),
                 MainArea::Progress | MainArea::Empty => self.empty_state(ui),

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use eframe::egui::{self, pos2, vec2, Align, Align2, Layout, Rect, RichText, Sense, Ui};
+use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, Sense, Ui};
 
 use super::{display_name, tilde, App};
 use crate::backend::analysis::stats::Stats;
@@ -27,7 +27,6 @@ impl App {
     pub(super) fn inspector(&mut self, ui: &mut Ui) {
         let target = self.selected().map(<[usize]>::to_vec).filter(|p| self.node(p).is_some()).unwrap_or_else(|| self.nav().to_vec());
         let Some(n) = self.node(&target) else { return };
-        let is_current = target == self.nav();
         let path = self.full_path(&target);
         let parent = if target.is_empty() { None } else { self.node(&target[..target.len() - 1]) };
         let mut select = None;
@@ -35,47 +34,37 @@ impl App {
         let lines = self.s().and_then(|s| s.loc.as_ref()).and_then(|s| LocView { results: &s.results, kinds: &s.kinds, lines: &s.lines, base: &[] }.lines(&target));
 
         ui.spacing_mut().item_spacing.y = 4.0;
-        theme::section_label(ui, if is_current { "Current folder" } else { "Selected" });
         let name = display_name(n, self.root_path(), target.is_empty());
-        ui.add(egui::Label::new(RichText::new(name).font(theme::semibold(18.0)).color(theme::TEXT)).wrap());
-        ui.add(egui::Label::new(RichText::new(tilde(&path)).font(theme::mono(12.0)).color(theme::TEXT_3)).wrap().selectable(true));
-        ui.add_space(12.0);
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(format_size(n.size)).font(theme::semibold(32.0)).color(theme::TEXT));
-            if let Some(p) = parent {
-                let pct = n.size as f64 / p.size.max(1) as f64 * 100.0;
-                let pname = display_name(p, self.root_path(), target.len() == 1);
-                ui.label(RichText::new(format!("{pct:.1}% of {pname}")).color(theme::TEXT_3));
-            }
-        });
-        ui.add_space(12.0);
-
-        // 2×2 stat grid.
         let volume = self.volumes.iter().filter(|v| self.root_path().starts_with(&v.mount)).max_by_key(|v| v.mount.as_os_str().len());
         let used = volume.map(|v| v.total.saturating_sub(v.available)).unwrap_or(0);
-        let cells = [
-            ("Files", format_count(n.files)),
-            ("Modified", format_date_long(n.modified)),
-            ("Of used disk", if used > 0 { format!("{:.1}%", n.size as f64 / used as f64 * 100.0) } else { "—".into() }),
-            ("Kind", kind_label(&n.name, n.is_dir)),
-        ];
-        let w = ui.available_width();
-        let (grid, _) = ui.allocate_exact_size(vec2(w, 104.0), Sense::hover());
-        ui.painter().rect_filled(grid, 8, theme::RAISED);
-        for (i, (label, value)) in cells.iter().enumerate() {
-            let (cx, cy) = ((i % 2) as f32, (i / 2) as f32);
-            let cell = Rect::from_min_size(grid.min + vec2(cx * (w / 2.0 + 0.5), cy * 52.5), vec2(w / 2.0 - 0.5, 51.5));
-            let radius = egui::CornerRadius {
-                nw: if i == 0 { 8 } else { 0 },
-                ne: if i == 1 { 8 } else { 0 },
-                sw: if i == 2 { 8 } else { 0 },
-                se: if i == 3 { 8 } else { 0 },
-            };
-            ui.painter().rect_filled(cell, radius, theme::CARD);
-            ui.painter().text(cell.min + vec2(10.0, 10.0), Align2::LEFT_TOP, *label, theme::regular(11.0), theme::TEXT_3);
-            let font = if *label == "Kind" { theme::medium(13.0) } else { theme::mono(13.0) };
-            ui.painter().with_clip_rect(cell.shrink(4.0)).text(cell.min + vec2(10.0, 27.0), Align2::LEFT_TOP, value, font, theme::TEXT);
+        // Share of the parent folder, or of the disk's used space for the scanned folder itself.
+        let share = match parent {
+            Some(p) => Some((n.size as f64 / p.size.max(1) as f64, display_name(p, self.root_path(), target.len() == 1), p.size)),
+            None if used > 0 => Some((n.size as f64 / used as f64, "used disk".to_owned(), used)),
+            None => None,
+        };
+        // Tinted like the item's wedge in the sunburst; the folder on screen itself is indigo.
+        let nav = self.nav();
+        let glow = if target.len() > nav.len() && target.starts_with(nav) {
+            theme::Glow::tinted(theme::PALETTE[target[nav.len()] % theme::PALETTE.len()])
+        } else {
+            theme::Glow::INDIGO
+        };
+        let (card, card_resp) = ui.allocate_exact_size(vec2(ui.available_width(), 168.0), Sense::hover());
+        selection_card(ui.painter(), card, glow, &name, &tilde(&path), n.is_dir, n.size, share.as_ref());
+        card_resp.on_hover_text(path.display().to_string());
+        ui.add_space(8.0);
+
+        let second = if n.is_dir { ("Modified", format_date_long(n.modified)) } else { ("Kind", kind_label(&n.name, n.is_dir)) };
+        let first = if n.is_dir { ("Files", format_count(n.files)) } else { ("Modified", format_date_long(n.modified)) };
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+        let tile_w = (row.width() - 8.0) / 2.0;
+        for (i, (label, value)) in [first, second].iter().enumerate() {
+            let tile = Rect::from_min_size(row.min + vec2(i as f32 * (tile_w + 8.0), 0.0), vec2(tile_w, row.height()));
+            let p = ui.painter();
+            p.rect(tile, 16, theme::TILE, egui::Stroke::new(1.0, Color32::from_white_alpha(16)), egui::StrokeKind::Inside);
+            p.text(tile.min + vec2(12.0, 10.0), Align2::LEFT_TOP, *label, theme::regular(11.0), theme::TEXT_3);
+            p.with_clip_rect(tile.shrink(4.0)).text(tile.min + vec2(12.0, 26.0), Align2::LEFT_TOP, value, theme::medium(13.0), theme::TEXT);
         }
 
         let loc_state = self.s().and_then(|s| s.loc.as_ref());
@@ -83,12 +72,12 @@ impl App {
         let below = if repo.is_none() && !inside_repo && n.is_dir { loc_state.and_then(|s| repos_below(&s.results, &target)) } else { None };
         if let Some((_, result)) = repo {
             ui.add_space(18.0);
-            theme::section_label(ui, "Code");
+            theme::group_label(ui, "Code");
             ui.add_space(4.0);
             code_section(ui, result);
         } else if let Some(below) = below {
             ui.add_space(18.0);
-            theme::section_label(ui, "Code");
+            theme::group_label(ui, "Code");
             ui.add_space(4.0);
             match below.lines {
                 Some(lines) => {
@@ -106,26 +95,27 @@ impl App {
             }
         } else if let Some(lines) = lines {
             ui.add_space(18.0);
-            theme::section_label(ui, "Code");
+            theme::group_label(ui, "Code");
             ui.add_space(4.0);
             ui.label(RichText::new(lines_of_code(lines)).font(theme::semibold(20.0)).color(theme::TEXT));
         }
 
         if n.is_dir && !n.children.is_empty() {
             ui.add_space(18.0);
-            theme::section_label(ui, "Largest inside");
+            theme::group_label(ui, "Largest inside");
             ui.add_space(4.0);
-            let max = n.children[0].size.max(1);
             for (i, child) in n.children.iter().take(if repo.is_some() { 4 } else { 6 }).enumerate() {
-                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
                 if resp.hovered() {
-                    ui.painter().rect_filled(r.expand2(vec2(6.0, 0.0)), 5, theme::CONTROL);
+                    ui.painter().rect_filled(r.expand2(vec2(6.0, 0.0)), 8, theme::TILE);
                 }
                 let clip = Rect::from_min_max(r.min, pos2(r.max.x - 70.0, r.min.y + 18.0));
                 ui.painter().with_clip_rect(clip).text(r.min + vec2(0.0, 2.0), Align2::LEFT_TOP, &child.name, theme::regular(13.0), theme::TEXT);
-                ui.painter().text(pos2(r.max.x, r.min.y + 2.0), Align2::RIGHT_TOP, format_size(child.size), theme::mono(12.0), theme::TEXT_2);
-                let track = Rect::from_min_size(pos2(r.min.x, r.min.y + 21.0), vec2(r.width(), 4.0));
-                theme::meter(ui.painter(), track, child.size as f32 / max as f32, theme::PALETTE[i % theme::PALETTE.len()]);
+                ui.painter().text(pos2(r.max.x, r.min.y + 2.0), Align2::RIGHT_TOP, format_size(child.size), theme::regular(13.0), theme::TEXT_2);
+                // Scaled to the item itself, so the meters add up to the card's size.
+                let track = Rect::from_min_size(pos2(r.min.x, r.min.y + 20.0), vec2(r.width(), 8.0));
+                let frac = child.size as f32 / n.size.max(1) as f32;
+                theme::dotted_meter(ui.painter(), track, frac, 4.0, 2.0, Color32::from_white_alpha(190), Color32::from_white_alpha(40), false);
                 if resp.clicked() {
                     select = Some([target.as_slice(), &[i]].concat());
                 }
@@ -137,7 +127,7 @@ impl App {
             if let Some((p, cats)) = &self.insp_types {
                 if *p == target && !cats.is_empty() {
                     ui.add_space(18.0);
-                    theme::section_label(ui, "By type");
+                    theme::group_label(ui, "By type");
                     ui.add_space(4.0);
                     type_section(ui, cats);
                 }
@@ -147,10 +137,10 @@ impl App {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 8.0) / 2.0;
-                if theme::primary_button(ui, reveal_label(), vec2(w, 34.0)).on_hover_text(path.display().to_string()).clicked() {
+                if theme::pill_button(ui, reveal_label(), vec2(w, 34.0)).on_hover_text(path.display().to_string()).clicked() {
                     reveal(&path);
                 }
-                if theme::secondary_button(ui, "Copy Path", vec2(w, 34.0)).clicked() {
+                if theme::pill_button(ui, "Copy Path", vec2(w, 34.0)).clicked() {
                     ui.ctx().copy_text(path.display().to_string());
                 }
             });
@@ -159,6 +149,38 @@ impl App {
         if let Some(s) = select {
             self.set_selected(s);
         }
+    }
+}
+
+/// The selection as a glowing card: name and path, the size in dot-matrix digits, and a dotted
+/// meter of its share of `share` = (fraction, of what, that total).
+#[allow(clippy::too_many_arguments)]
+fn selection_card(painter: &egui::Painter, rect: Rect, glow: theme::Glow, name: &str, path: &str, is_dir: bool, size: u64, share: Option<&(f64, String, u64)>) {
+    let pad = 14.0;
+    theme::glow_tile(painter, rect, 24.0, glow, theme::INK, 1.0);
+    let white = |a: f32| Color32::WHITE.gamma_multiply(a);
+    let circle = pos2(rect.right() - pad - 13.0, rect.top() + pad + 13.0);
+    painter.circle_filled(circle, 13.0, white(0.14));
+    let icon = if is_dir { theme::Icon::Folder } else { theme::Icon::File };
+    theme::draw_icon(painter, Rect::from_center_size(circle, vec2(13.0, 13.0)), icon, Color32::WHITE);
+    let clip = Rect::from_min_max(rect.min, pos2(circle.x - 18.0, rect.max.y));
+    painter.with_clip_rect(clip).text(pos2(rect.left() + pad, rect.top() + pad + 2.0), Align2::LEFT_TOP, name, theme::semibold(15.0), Color32::WHITE);
+    painter.with_clip_rect(clip).text(pos2(rect.left() + pad, rect.top() + pad + 22.0), Align2::LEFT_TOP, path, theme::regular(11.5), white(0.6));
+
+    let text = format_size(size);
+    let (number, unit) = text.split_once(' ').unwrap_or((text.as_str(), ""));
+    let pitch = 6.2_f32.min((rect.width() - 2.0 * pad - 40.0) / theme::dot_digits_width(number, 1.0).max(1.0));
+    let top = rect.top() + 64.0;
+    theme::dot_digits(painter, pos2(rect.left() + pad + pitch * 0.36, top), number, pitch, Color32::WHITE, true);
+    let digits_right = rect.left() + pad + theme::dot_digits_width(number, pitch) + pitch;
+    painter.text(pos2(digits_right + 8.0, top + 6.0 * pitch + pitch * 0.4), Align2::LEFT_BOTTOM, unit, theme::regular(12.0), white(0.72));
+
+    if let Some((frac, of, total)) = share {
+        let meter = Rect::from_min_size(pos2(rect.left() + pad, rect.bottom() - 22.0), vec2(rect.width() - 2.0 * pad, 12.0));
+        let caption_y = meter.top() - 10.0;
+        painter.text(pos2(meter.left(), caption_y), Align2::LEFT_CENTER, format!("{:.0}% of {of}", frac * 100.0), theme::regular(11.0), white(0.62));
+        painter.text(pos2(meter.right(), caption_y), Align2::RIGHT_CENTER, format_size(*total), theme::regular(11.0), white(0.62));
+        theme::dotted_meter(painter, meter, *frac as f32, 6.0, 3.0, white(0.95), white(0.22), true);
     }
 }
 

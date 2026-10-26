@@ -1,6 +1,6 @@
 //! Every git repo in the scan, sortable by name, lines of code or size.
 
-use eframe::egui::{pos2, vec2, Align2, Rect, RichText, ScrollArea, Sense, Ui};
+use eframe::egui::{pos2, vec2, Align2, Color32, Rect, RichText, ScrollArea, Sense, Stroke, StrokeKind, Ui};
 
 use super::elide::elide_all;
 use crate::backend::loc::{LocResult, RepoKind};
@@ -25,6 +25,8 @@ impl Default for Sort {
         Self { key: SortKey::Lines, desc: true }
     }
 }
+
+const ROW: f32 = 32.0;
 
 pub struct Row<'a> {
     /// Absolute index path.
@@ -69,8 +71,9 @@ pub fn sort_rows(rows: &mut [Row], sort: Sort) {
     });
 }
 
-const COLS: [(&str, f32, Option<SortKey>); 3] = [
-    ("Lines of code", 120.0, Some(SortKey::Lines)),
+const COLS: [(&str, f32, Option<SortKey>); 4] = [
+    ("", 150.0, None),
+    ("Lines of code", 110.0, Some(SortKey::Lines)),
     ("Languages", 220.0, None),
     ("Size", 100.0, Some(SortKey::Size)),
 ];
@@ -86,6 +89,7 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
     }
 
     let fixed: f32 = COLS.iter().map(|c| c.1).sum::<f32>() + 8.0;
+    let most_lines = rows.iter().filter_map(lines).max().unwrap_or(1).max(1);
     let mut action = None;
 
     // Header with clickable sort columns.
@@ -120,7 +124,7 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
         x += w;
     }
 
-    ScrollArea::vertical().auto_shrink(false).show_rows(ui, 26.0, rows.len(), |ui, range| {
+    ScrollArea::vertical().auto_shrink(false).show_rows(ui, ROW, rows.len(), |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
         // Elide the visible names together so near-identical worktrees stay distinguishable.
         let parts: Vec<Vec<&str>> = range.clone().map(|i| rows[i].name.split('/').collect()).collect();
@@ -129,14 +133,13 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
         let elided = elide_all(&parts, name_w, &measure);
         for (k, i) in range.enumerate() {
             let row = &rows[i];
-            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
             let p = ui.painter_at(r);
-            if selected == Some(row.path.as_slice()) {
-                p.rect_filled(r, 4, theme::ACCENT);
+            let is_selected = selected == Some(row.path.as_slice());
+            if is_selected {
+                p.rect(r.shrink(0.5), 10, theme::TILE_HI, Stroke::new(1.0, Color32::from_white_alpha(20)), StrokeKind::Inside);
             } else if resp.hovered() {
-                p.rect_filled(r, 4, ui.visuals().widgets.hovered.weak_bg_fill);
-            } else if i % 2 == 1 {
-                p.rect_filled(r, 0, ui.visuals().faint_bg_color);
+                p.rect_filled(r, 10, theme::TILE);
             }
             let name_right = r.max.x - fixed - 60.0;
             let clip = Rect::from_min_max(r.min, pos2(name_right, r.max.y));
@@ -147,15 +150,22 @@ pub fn show(ui: &mut Ui, rows: &[Row], sort: &mut Sort, selected: Option<&[usize
             super::badge(&p, pos2(name_rect.max.x.min(name_right) + 6.0, 0.0), r.center().y, row.kind);
 
             let mut x = r.max.x - fixed;
-            let counted = matches!(row.result, Some(LocResult::Counted(_)));
-            p.text(pos2(x + COLS[0].1 - 8.0, r.center().y), Align2::RIGHT_CENTER, cell_text(row.result), theme::mono(12.0), if counted { theme::TEXT } else { theme::TEXT_4 });
+            // Lines of code as a dotted meter against the largest repo; the selected row gets the marker.
+            if let Some(n) = lines(row) {
+                let meter = Rect::from_min_size(pos2(x + 10.0, r.center().y - 4.0), vec2(COLS[0].1 - 20.0, 8.0));
+                let lit = if is_selected { Color32::WHITE } else { Color32::from_white_alpha(190) };
+                theme::dotted_meter(&p, meter, n as f32 / most_lines as f32, 5.0, 2.5, lit, Color32::from_white_alpha(40), is_selected);
+            }
             x += COLS[0].1;
+            let counted = matches!(row.result, Some(LocResult::Counted(_)));
+            p.text(pos2(x + COLS[1].1 - 8.0, r.center().y), Align2::RIGHT_CENTER, cell_text(row.result), theme::regular(13.0), if counted { theme::TEXT } else { theme::TEXT_4 });
+            x += COLS[1].1;
             if let Some(LocResult::Counted(s)) = row.result {
-                let lang_clip = Rect::from_min_max(pos2(x, r.min.y), pos2(x + COLS[1].1 - 8.0, r.max.y));
+                let lang_clip = Rect::from_min_max(pos2(x, r.min.y), pos2(x + COLS[2].1 - 8.0, r.max.y));
                 p.with_clip_rect(lang_clip).text(pos2(x + 10.0, r.center().y), Align2::LEFT_CENTER, top_languages(s, 3), theme::regular(12.0), theme::TEXT_3);
             }
-            x += COLS[1].1;
-            p.text(pos2(x + COLS[2].1 - 8.0, r.center().y), Align2::RIGHT_CENTER, format_size(row.size), theme::mono(12.0), theme::TEXT_2);
+            x += COLS[2].1;
+            p.text(pos2(x + COLS[3].1 - 8.0, r.center().y), Align2::RIGHT_CENTER, format_size(row.size), theme::regular(13.0), theme::TEXT_2);
 
             let resp = match row.result {
                 Some(LocResult::Failed(reason)) => resp.on_hover_text(format!("{}\n{reason}", row.name)),
