@@ -10,6 +10,8 @@ fn main() -> eframe::Result {
             .with_title("Roomy")
             // Linux: the Wayland app_id / X11 WM_CLASS, matching the .desktop file's name.
             .with_app_id("roomy")
+            // Dock and taskbar icon when the binary runs outside an app bundle.
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/hicolor/256x256/apps/roomy.png")).unwrap_or_default())
             .with_inner_size([1320.0, 860.0])
             .with_min_inner_size([1000.0, 600.0])
             .with_drag_and_drop(true)

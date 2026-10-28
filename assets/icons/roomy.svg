@@ -1,22 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2A2A2D"/>
-      <stop offset="1" stop-color="#1E1E20"/>
+    <linearGradient id="r-deep" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3B1844"/><stop offset="1" stop-color="#0D0A10"/>
     </linearGradient>
+    <radialGradient id="r-hot" gradientUnits="userSpaceOnUse" cx="128.0" cy="4.399999999999999" r="154.5" gradientTransform="translate(128.0 4.399999999999999) scale(1 0.9333333333333332) translate(-128.0 -4.399999999999999)">
+      <stop offset="0" stop-color="#D660E2" stop-opacity=".9"/><stop offset=".62" stop-color="#D660E2" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="r-rim" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="5.15"/>
+    </filter>
   </defs>
-  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#bg)"/>
-  <g>
-    <path d="M130.30 72.05A56 56 0 1 1 86.62 165.73L105.83 148.21A30 30 0 1 0 129.23 98.03Z" fill="#0A84FF"/>
-    <path d="M83.66 162.20A56 56 0 0 1 125.70 72.05L126.77 98.03A30 30 0 0 0 104.25 146.32Z" fill="#5AA9FF"/>
-    <path d="M130.30 44.03A84 84 0 0 1 183.74 190.84L167.81 172.89A60 60 0 0 0 129.65 68.02Z" fill="#0A84FF"/>
-    <path d="M180.21 193.80A84 84 0 0 1 65.16 183.74L83.11 167.81A60 60 0 0 0 165.29 175.00Z" fill="#0062CC"/>
-    <path d="M62.20 180.21A84 84 0 0 1 62.20 75.79L81.00 90.71A60 60 0 0 0 81.00 165.29Z" fill="#5AA9FF"/>
-    <path d="M65.16 72.26A84 84 0 0 1 125.70 44.03L126.35 68.02A60 60 0 0 0 83.11 88.19Z" fill="#A8D1FF"/>
-    <path d="M130.30 22.03A106 106 0 0 1 233.37 116.47L215.48 118.43A88 88 0 0 0 129.91 40.02Z" fill="#0062CC"/>
-    <path d="M233.77 121.06A106 106 0 0 1 197.88 207.70L186.02 194.17A88 88 0 0 0 215.81 122.24Z" fill="#5AA9FF"/>
-    <path d="M194.35 210.66A106 106 0 0 1 102.80 230.96L107.08 213.48A88 88 0 0 0 183.09 196.63Z" fill="#0A84FF"/>
-    <path d="M45.34 194.35A106 106 0 0 1 25.04 102.80L42.52 107.08A88 88 0 0 0 59.37 183.09Z" fill="#A8D1FF"/>
-    <path d="M48.30 58.12A106 106 0 0 1 89.59 29.20L96.11 45.98A88 88 0 0 0 61.83 69.98Z" fill="#0A84FF"/>
-  </g>
+  <rect x="25.0" y="25.0" width="206.0" height="206.0" rx="46.0" fill="url(#r-deep)"/>
+  <rect x="25.0" y="25.0" width="206.0" height="206.0" rx="46.0" fill="url(#r-hot)"/>
+  <clipPath id="r-clip"><rect x="25.0" y="25.0" width="206.0" height="206.0" rx="46.0"/></clipPath>
+  <rect x="26.5" y="26.5" width="203.0" height="203.0" rx="44.5" fill="none" stroke="#E88CFF" stroke-opacity=".75" stroke-width="8.2" filter="url(#r-rim)" clip-path="url(#r-clip)"/>
+  <rect x="25.75" y="25.75" width="204.5" height="204.5" rx="45.25" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="1.5"/><circle cx="94.00" cy="66.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="94.00" cy="66.00" r="6.12" fill="#fff"/><circle cx="111.00" cy="66.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="111.00" cy="66.00" r="6.12" fill="#fff"/><circle cx="128.00" cy="66.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="128.00" cy="66.00" r="6.12" fill="#fff"/><circle cx="145.00" cy="66.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="145.00" cy="66.00" r="6.12" fill="#fff"/><circle cx="94.00" cy="83.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="94.00" cy="83.00" r="6.12" fill="#fff"/><circle cx="162.00" cy="83.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="162.00" cy="83.00" r="6.12" fill="#fff"/><circle cx="94.00" cy="100.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="94.00" cy="100.00" r="6.12" fill="#fff"/><circle cx="162.00" cy="100.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="162.00" cy="100.00" r="6.12" fill="#fff"/><circle cx="94.00" cy="117.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="94.00" cy="117.00" r="6.12" fill="#fff"/><circle cx="111.00" cy="117.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="111.00" cy="117.00" r="6.12" fill="#fff"/><circle cx="128.00" cy="117.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="128.00" cy="117.00" r="6.12" fill="#fff"/><circle cx="145.00" cy="117.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="145.00" cy="117.00" r="6.12" fill="#fff"/><circle cx="94.00" cy="134.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="94.00" cy="134.00" r="6.12" fill="#fff"/><circle cx="128.00" cy="134.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="128.00" cy="134.00" r="6.12" fill="#fff"/><circle cx="94.00" cy="151.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="94.00" cy="151.00" r="6.12" fill="#fff"/><circle cx="145.00" cy="151.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="145.00" cy="151.00" r="6.12" fill="#fff"/><circle cx="94.00" cy="168.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="94.00" cy="168.00" r="6.12" fill="#fff"/><circle cx="162.00" cy="168.00" r="10.54" fill="#fff" fill-opacity="0.10"/><circle cx="162.00" cy="168.00" r="6.12" fill="#fff"/><circle cx="68.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="76.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="84.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="92.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="100.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="108.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="116.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="124.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="132.00" cy="197.00" r="2.00" fill="#fff"/><circle cx="140.00" cy="197.00" r="2.00" fill="#fff" fill-opacity="0.25"/><circle cx="148.00" cy="197.00" r="2.00" fill="#fff" fill-opacity="0.25"/><circle cx="156.00" cy="197.00" r="2.00" fill="#fff" fill-opacity="0.25"/><circle cx="164.00" cy="197.00" r="2.00" fill="#fff" fill-opacity="0.25"/><circle cx="172.00" cy="197.00" r="2.00" fill="#fff" fill-opacity="0.25"/><circle cx="180.00" cy="197.00" r="2.00" fill="#fff" fill-opacity="0.25"/><rect x="134.00" y="189.40" width="4.00" height="15.20" rx="2.00" fill="#D9F25C"/>
 </svg>
