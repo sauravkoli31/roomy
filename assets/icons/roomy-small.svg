@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="r-deep" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3B1844"/><stop offset="1" stop-color="#0D0A10"/>
+    </linearGradient>
+    <radialGradient id="r-hot" gradientUnits="userSpaceOnUse" cx="128.0" cy="4.399999999999999" r="154.5" gradientTransform="translate(128.0 4.399999999999999) scale(1 0.9333333333333332) translate(-128.0 -4.399999999999999)">
+      <stop offset="0" stop-color="#D660E2" stop-opacity=".9"/><stop offset=".62" stop-color="#D660E2" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="r-rim" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="5.15"/>
+    </filter>
+  </defs>
+  <rect x="25.0" y="25.0" width="206.0" height="206.0" rx="46.0" fill="url(#r-deep)"/>
+  <rect x="25.0" y="25.0" width="206.0" height="206.0" rx="46.0" fill="url(#r-hot)"/>
+  <clipPath id="r-clip"><rect x="25.0" y="25.0" width="206.0" height="206.0" rx="46.0"/></clipPath>
+  <rect x="26.5" y="26.5" width="203.0" height="203.0" rx="44.5" fill="none" stroke="#E88CFF" stroke-opacity=".75" stroke-width="8.2" filter="url(#r-rim)" clip-path="url(#r-clip)"/>
+  <rect x="25.75" y="25.75" width="204.5" height="204.5" rx="45.25" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="1.5"/><circle cx="84.0" cy="62.0" r="9.7" fill="#fff"/><circle cx="106.0" cy="62.0" r="9.7" fill="#fff"/><circle cx="128.0" cy="62.0" r="9.7" fill="#fff"/><circle cx="150.0" cy="62.0" r="9.7" fill="#fff"/><circle cx="84.0" cy="84.0" r="9.7" fill="#fff"/><circle cx="172.0" cy="84.0" r="9.7" fill="#fff"/><circle cx="84.0" cy="106.0" r="9.7" fill="#fff"/><circle cx="172.0" cy="106.0" r="9.7" fill="#fff"/><circle cx="84.0" cy="128.0" r="9.7" fill="#fff"/><circle cx="106.0" cy="128.0" r="9.7" fill="#fff"/><circle cx="128.0" cy="128.0" r="9.7" fill="#fff"/><circle cx="150.0" cy="128.0" r="9.7" fill="#fff"/><circle cx="84.0" cy="150.0" r="9.7" fill="#fff"/><circle cx="128.0" cy="150.0" r="9.7" fill="#fff"/><circle cx="84.0" cy="172.0" r="9.7" fill="#fff"/><circle cx="150.0" cy="172.0" r="9.7" fill="#fff"/><circle cx="84.0" cy="194.0" r="9.7" fill="#fff"/><circle cx="172.0" cy="194.0" r="9.7" fill="#fff"/>
+</svg>
