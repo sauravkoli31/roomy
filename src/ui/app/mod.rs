@@ -14,6 +14,7 @@ use crate::backend::loc;
 use crate::backend::model::Node;
 use crate::backend::platform::{self, load_volumes, Volume};
 use crate::backend::scan::{self, Progress, ScanResult};
+use crate::backend::update::{self, Release};
 use crate::ui::anim::{Kind, Transition};
 use crate::ui::format::{format_count, format_files, format_size};
 use crate::ui::progress::{scan_total, ScanAnim};
@@ -181,6 +182,9 @@ pub struct App {
     anim: Option<Transition>,
     repo_sort: repos::Sort,
     outline_sort: list::OutlineSort,
+    /// A newer release, once the launch check finds one.
+    update: Option<Release>,
+    update_rx: mpsc::Receiver<Release>,
     /// Disk shown in the sidebar carousel, and the drag offset while it is being swiped.
     disk_index: usize,
     disk_drag: f32,
@@ -192,10 +196,14 @@ impl App {
         let volumes = load_volumes();
         let ctx = cc.egui_ctx.clone();
         let volume_rx = platform::watch_volumes(volumes.clone(), move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        let update_rx = update::check_in_background(move || ctx.request_repaint());
         let mut app = Self {
             volumes,
             volume_rx,
             places: load_places(),
+            update: None,
+            update_rx,
             disk_index: 0,
             disk_drag: 0.0,
             recent: Vec::new(),
@@ -717,6 +725,9 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(volumes) = self.volume_rx.try_iter().last() {
             self.volumes = volumes;
+        }
+        if let Ok(release) = self.update_rx.try_recv() {
+            self.update = Some(release);
         }
         self.poll_scan(ctx);
         self.poll_loc();

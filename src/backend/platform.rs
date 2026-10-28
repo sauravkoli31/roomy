@@ -247,6 +247,21 @@ pub fn reveal(path: &Path) {
     }
 }
 
+/// Open `url` in the default browser.
+pub fn open_url(url: &str) {
+    let result = if cfg!(target_os = "macos") {
+        std::process::Command::new("open").arg(url).spawn()
+    } else if cfg!(target_os = "windows") {
+        // The empty "" is start's window title, so the URL isn't taken for one.
+        std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn()
+    } else {
+        std::process::Command::new("xdg-open").arg(url).spawn()
+    };
+    if let Err(e) = result {
+        eprintln!("could not open {url}: {e}");
+    }
+}
+
 /// Whether the OS has a Full Disk Access setting the app can open.
 pub fn has_full_disk_access_settings() -> bool {
     cfg!(target_os = "macos")

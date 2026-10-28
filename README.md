@@ -40,7 +40,8 @@ The builds are not signed, so each system asks once before running them:
 - Details panel for the selected item: a By type breakdown, lines of code for folders containing repos, and the full path, selectable for copying
 - Search (⌘F) for files and folders below the current folder
 - Git repos are detected automatically after a scan; lines of code (via tokei, counting the files git tracks or doesn't ignore) are counted in the background and shown in the Outline, the details panel, hover cards and the Repos view, with counts for every file and folder inside a repo
-- The footer shows scan totals and scan speed (files/s and bytes/s), live while a scan is running, and a Grant Full Disk Access button on macOS when items couldn't be read
+- The footer shows scan totals (hover the scan time for its speed) and a Grant Full Disk Access button on macOS when items couldn't be read
+- Tells you in the footer when a newer release is out: Roomy asks GitHub for the latest release once per launch and sends nothing else. Set `ROOMY_NO_UPDATE_CHECK=1` to turn the check off
 - Shortcuts: ⌘[ / ⌘] back and forward, ⌘↑ or Backspace go up, ⌘R rescan, Esc clear search (use Ctrl instead of ⌘ on Windows and Linux)
 
 ## Run

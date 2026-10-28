@@ -66,6 +66,12 @@ impl App {
                 if ui.add(egui::Label::new(dim("Rescan ⌘R".into()).color(theme::TEXT_2)).sense(Sense::click())).clicked() {
                     self.rescan(ui.ctx());
                 }
+                if let Some(release) = &self.update {
+                    let notice = egui::Label::new(dim(format!("Roomy {} is available", release.version)).color(theme::LIME)).sense(Sense::click());
+                    if ui.add(notice).on_hover_text("Open the release page to download it").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        platform::open_url(&release.url);
+                    }
+                }
             });
         });
     }
