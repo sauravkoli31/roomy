@@ -55,6 +55,8 @@ pub fn spawn(path: PathBuf, progress: Arc<Progress>, notify: impl Fn() + Send + 
                 let scanner = Scanner {
                     progress: progress.clone(),
                     seen_inodes: Mutex::new(HashSet::new()),
+                    #[cfg(target_os = "macos")]
+                    seen_clones: Mutex::new(HashSet::new()),
                     skip: skip_list(&path),
                     root_dev: device(&meta),
                 };
@@ -115,6 +117,9 @@ struct Scanner {
     progress: Arc<Progress>,
     /// Hard-linked files are only counted once.
     seen_inodes: Mutex<HashSet<(u64, u64)>>,
+    /// APFS clone families whose shared blocks have been counted, by (device, clone id).
+    #[cfg(target_os = "macos")]
+    seen_clones: Mutex<HashSet<(u64, u64)>>,
     skip: Vec<PathBuf>,
     /// Device of the scan root; folders on other devices are not entered.
     root_dev: u64,
@@ -201,6 +206,17 @@ impl Scanner {
         size
     }
 
+    /// APFS clones share blocks, but each reports them in its allocated size. The
+    /// blocks a clone shares with its family are counted only for the first one seen;
+    /// blocks it owns (`private`, e.g. after an edit) are always counted.
+    #[cfg(target_os = "macos")]
+    fn dedup_clone(&self, refcount: u32, dev: u64, clone_id: u64, size: u64, private: u64) -> u64 {
+        if refcount > 1 && private < size && !self.seen_clones.lock().unwrap().insert((dev, clone_id)) {
+            return private;
+        }
+        size
+    }
+
     #[cfg(unix)]
     fn allocated_size(&self, meta: &Metadata) -> u64 {
         use std::os::unix::fs::MetadataExt;
@@ -237,7 +253,7 @@ mod tests {
 
     fn scanner(root: &Path) -> Scanner {
         let root_dev = device(&fs::symlink_metadata(root).unwrap());
-        Scanner { progress: Arc::default(), seen_inodes: Mutex::default(), skip: Vec::new(), root_dev }
+        Scanner { progress: Arc::default(), seen_inodes: Mutex::default(), seen_clones: Mutex::default(), skip: Vec::new(), root_dev }
     }
 
     #[test]
@@ -299,6 +315,32 @@ mod tests {
 
         drop(guard);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn apfs_clones_are_counted_once() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let root = std::env::temp_dir().join(format!("roomy-clone-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("sub")).unwrap();
+        const SIZE: u64 = 2_000_000;
+        fs::write(root.join("orig"), vec![9u8; SIZE as usize]).unwrap();
+        let c = |p: &Path| CString::new(p.as_os_str().as_bytes()).unwrap();
+        for copy in ["copy1", "sub/copy2"] {
+            if unsafe { libc::clonefile(c(&root.join("orig")).as_ptr(), c(&root.join(copy)).as_ptr(), 0) } != 0 {
+                eprintln!("skipping: temp dir does not support clones");
+                let _ = fs::remove_dir_all(&root);
+                return;
+            }
+        }
+        // An ordinary file with the same contents still counts in full.
+        fs::write(root.join("separate"),vec![9u8; SIZE as usize]).unwrap();
+        let rx = spawn(root.clone(), Arc::default(), || {});
+        let ScanResult::Done { root: tree, .. } = rx.recv().unwrap() else { panic!("scan failed") };
+        fs::remove_dir_all(&root).unwrap();
+        // orig + its two clones take SIZE on disk, plus SIZE for the separate file.
+        assert!((2 * SIZE..2 * SIZE + 100_000).contains(&tree.size), "clones double counted: {}", tree.size);
     }
 
     /// Flatten a folder tree into sorted (path, size, is_dir, modified) rows using one lister.

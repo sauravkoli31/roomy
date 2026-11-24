@@ -7,6 +7,8 @@ use super::{Listing, Node, Scanner};
 /// Not exported by the libc crate.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 const VDIR: u32 = 2;
+/// Number of files sharing this file's clone family; not exported by the libc crate.
+const ATTR_CMNEXT_CLONE_REFCNT: u32 = 0x0000_1000;
 
 /// Closes the directory descriptor on every return path.
 struct Fd(libc::c_int);
@@ -49,12 +51,13 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
         volattr: 0,
         dirattr: libc::ATTR_DIR_MOUNTSTATUS,
         fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
-        forkattr: 0,
+        // With FSOPT_ATTR_CMN_EXTENDED, forkattr holds extended common attributes.
+        forkattr: libc::ATTR_CMNEXT_PRIVATESIZE | libc::ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_CLONE_REFCNT,
     };
     let mut buf = vec![0u8; 128 * 1024];
     let mut first_call = true;
     loop {
-        let count = unsafe { libc::getattrlistbulk(fd.0, (&raw mut attrs).cast(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+        let count = unsafe { libc::getattrlistbulk(fd.0, (&raw mut attrs).cast(), buf.as_mut_ptr().cast(), buf.len(), libc::FSOPT_ATTR_CMN_EXTENDED as u64) };
         if count < 0 {
             if first_call {
                 return false;
@@ -77,7 +80,7 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                 let mut p = entry.add(4);
                 let returned: libc::attribute_set_t = read(p);
                 p = p.add(size_of::<libc::attribute_set_t>());
-                let (common, dir, file) = (returned.commonattr, returned.dirattr, returned.fileattr);
+                let (common, dir, file, ext) = (returned.commonattr, returned.dirattr, returned.fileattr, returned.forkattr);
 
                 let mut error = 0u32;
                 if common & ATTR_CMN_ERROR != 0 {
@@ -125,6 +128,22 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                 let mut alloc = 0i64;
                 if file & libc::ATTR_FILE_ALLOCSIZE != 0 {
                     alloc = read(p);
+                    p = p.add(8);
+                }
+                // Only APFS returns these; elsewhere the file counts in full.
+                let mut private = 0i64;
+                if ext & libc::ATTR_CMNEXT_PRIVATESIZE != 0 {
+                    private = read(p);
+                    p = p.add(8);
+                }
+                let mut clone_id = 0u64;
+                if ext & libc::ATTR_CMNEXT_CLONEID != 0 {
+                    clone_id = read(p);
+                    p = p.add(8);
+                }
+                let mut clone_refcount = 0u32;
+                if ext & ATTR_CMNEXT_CLONE_REFCNT != 0 {
+                    clone_refcount = read(p);
                 }
                 entry = entry.add(len as usize);
 
@@ -133,7 +152,10 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                 } else if objtype == VDIR {
                     scanner.push_dir(node, listing, path.join(&name), name, modified, dev as u64, mount_point);
                 } else {
-                    let size = scanner.dedup_hard_link(nlink as u64, dev as u64, ino, alloc.max(0) as u64);
+                    let mut size = scanner.dedup_hard_link(nlink as u64, dev as u64, ino, alloc.max(0) as u64);
+                    if size > 0 {
+                        size = scanner.dedup_clone(clone_refcount, dev as u64, clone_id, size, private.max(0) as u64);
+                    }
                     listing.push_file(node, name, size, modified);
                 }
             }
