@@ -11,6 +11,8 @@ use crate::backend::model::Node;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 /// Directory traversal is limited by lock contention in the kernel's filesystem
 /// layer, not by CPU. Beyond ~6 threads scans get no faster and only burn system time.
@@ -176,7 +178,7 @@ impl Scanner {
             if meta.is_dir() {
                 self.push_dir(node, listing, entry.path(), name, mtime(&meta), device(&meta), false);
             } else {
-                let size = self.allocated_size(&meta);
+                let size = self.allocated_size(&entry.path(), &meta);
                 listing.push_file(node, name, size, mtime(&meta));
             }
         }
@@ -198,7 +200,7 @@ impl Scanner {
     }
 
     /// Hard-linked files are counted only the first time they are seen.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     fn dedup_hard_link(&self, nlink: u64, dev: u64, ino: u64, size: u64) -> u64 {
         if nlink > 1 && !self.seen_inodes.lock().unwrap().insert((dev, ino)) {
             return 0;
@@ -218,13 +220,27 @@ impl Scanner {
     }
 
     #[cfg(unix)]
-    fn allocated_size(&self, meta: &Metadata) -> u64 {
+    fn allocated_size(&self, _path: &Path, meta: &Metadata) -> u64 {
         use std::os::unix::fs::MetadataExt;
         self.dedup_hard_link(meta.nlink(), meta.dev(), meta.ino(), meta.blocks() * 512)
     }
 
-    #[cfg(not(unix))]
-    fn allocated_size(&self, meta: &Metadata) -> u64 {
+    /// The link count is not in the folder listing, so every file with data is opened
+    /// once to read it.
+    #[cfg(windows)]
+    fn allocated_size(&self, path: &Path, meta: &Metadata) -> u64 {
+        let size = windows::size_on_disk(path, meta);
+        if size == 0 {
+            return 0;
+        }
+        match windows::link_identity(path) {
+            Some((links, volume, index)) => self.dedup_hard_link(links, volume, index, size),
+            None => size,
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    fn allocated_size(&self, _path: &Path, meta: &Metadata) -> u64 {
         let _ = &self.seen_inodes;
         meta.len()
     }
@@ -380,5 +396,24 @@ mod tests {
         // The hard-linked pair is counted once.
         let big: u64 = bulk_rows.iter().filter(|r| r.0.starts_with("/big")).map(|r| r.1).sum();
         assert!((300_000..600_000).contains(&big), "hard link double counted: {big}");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn hard_links_are_counted_once() {
+        let root = std::env::temp_dir().join(format!("roomy-hl-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("big"), vec![7u8; 300_000]).unwrap();
+        fs::hard_link(root.join("big"), root.join("sub/big-link")).unwrap();
+        fs::write(root.join("other"), vec![1u8; 50_000]).unwrap();
+        let rx = spawn(root.clone(), Arc::default(), || {});
+        let ScanResult::Done { root: tree, .. } = rx.recv().unwrap() else { panic!("scan failed") };
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(tree.size, 350_000);
     }
 }
