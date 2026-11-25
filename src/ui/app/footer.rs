@@ -30,10 +30,10 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.label(RichText::new(format_size(root.size)).font(theme::medium(12.0)).color(theme::TEXT_2));
-                ui.label(dim(format!("in {} files", format_count(root.files))));
+                ui.label(dim(format!("in {} files", format_count(root.files.into()))));
             });
             ui.label(dim(format!("{} in {secs:.1} s", if s.cancelled { "Partial scan" } else { "Scanned" })))
-                .on_hover_text(format_rate(root.files, root.size, secs));
+                .on_hover_text(format_rate(root.files.into(), root.size, secs));
             if let Some(state) = &session.loc {
                 let finished = state.rx.is_none();
                 if let Some(text) = footer_text(state.done(), state.repos.len(), finished) {

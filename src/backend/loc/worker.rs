@@ -98,9 +98,9 @@ mod tests {
         write(&d, "a.rs", b"fn a() {}\n");
         let job = || Job { path: vec![], top: vec![], dir: d.clone(), nested: vec![] };
         let mut tree = Node::dir(d.display().to_string(), 0);
-        tree.children = vec![Node::dir(".git".into(), 0), Node::file("a.rs".into(), 10, 0)];
+        tree.children = vec![Node::dir(".git".into(), 0), Node::file("a.rs".into(), 10, 0)].into();
         tree.finalize();
-        let a = tree.children.iter().position(|c| c.name == "a.rs").unwrap();
+        let a = tree.children.iter().position(|c| &*c.name == "a.rs").unwrap();
         let tree = Arc::new(tree);
 
         let rx = spawn(vec![job()], tree.clone(), Arc::new(AtomicBool::new(false)), || {});

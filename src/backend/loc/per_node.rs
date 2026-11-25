@@ -31,7 +31,7 @@ pub fn node_lines(root: &Node, repo: &[usize], top: &[usize], dir: &Path, files:
         for part in rel.components() {
             let names = by_name
                 .entry(node as *const Node)
-                .or_insert_with(|| node.children.iter().enumerate().map(|(i, c)| (c.name.as_str(), i)).collect());
+                .or_insert_with(|| node.children.iter().enumerate().map(|(i, c)| (c.name.as_ref(), i)).collect());
             let Some(&i) = names.get(part.as_os_str().to_string_lossy().as_ref()) else { continue 'files };
             path.push(i);
             node = &node.children[i];
@@ -57,7 +57,7 @@ mod tests {
 
     fn dir(name: &str, children: Vec<Node>) -> Node {
         let mut d = Node::dir(name.into(), 0);
-        d.children = children;
+        d.children = children.into();
         d.finalize();
         d
     }
@@ -65,7 +65,7 @@ mod tests {
         Node::file(name.into(), size, 0)
     }
     fn idx(n: &Node, name: &str) -> usize {
-        n.children.iter().position(|c| c.name == name).unwrap()
+        n.children.iter().position(|c| &*c.name == name).unwrap()
     }
 
     /// scan/ ─ top.rs , outer/ (repo) ─ .git/ , a.rs , src/ ─ b.rs , c.rs , vendor/ ─ lib/ (repo) ─ .git/ , l.rs
@@ -110,7 +110,7 @@ mod tests {
         let d = Path::new("/scan/outer/vendor/lib");
         let lines = node_lines(&t, &lib, &outer, d, &[(d.join("l.rs"), 7)]);
         let l = &t.get(&lib).unwrap().children;
-        let lrs = [lib.as_slice(), &[l.iter().position(|c| c.name == "l.rs").unwrap()]].concat();
+        let lrs = [lib.as_slice(), &[l.iter().position(|c| &*c.name == "l.rs").unwrap()]].concat();
         assert_eq!(lines, Lines::from([(lrs, 7), (lib, 7), (vendor, 7), (outer, 7)]));
     }
 

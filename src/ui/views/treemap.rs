@@ -101,7 +101,7 @@ pub fn show(ui: &mut Ui, node: &Node, mode: ColorMode, zoom: Option<Zoom>, loc: 
                 ui.strong(&n.name);
                 ui.label(format_size(n.size));
                 if n.is_dir {
-                    ui.label(format!("{} files — click to open", format_count(n.files)));
+                    ui.label(format!("{} files — click to open", format_count(n.files.into())));
                 } else {
                     ui.label(format!("Modified {}", format_date(n.modified)));
                 }
@@ -361,7 +361,7 @@ mod tests {
         inner.children = (0..6).map(|i| Node::file(format!("f{i}"), 1000 * (6 - i), 0)).collect();
         inner.finalize();
         let mut root = Node::dir("root".into(), 0);
-        root.children = vec![inner, Node::file("big".into(), 30_000, 0), Node::file("small".into(), 9_000, 0)];
+        root.children = vec![inner, Node::file("big".into(), 30_000, 0), Node::file("small".into(), 9_000, 0)].into();
         root.finalize();
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 500.0));
         let tiles = tiles_of(&root, rect);

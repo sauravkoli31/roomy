@@ -206,7 +206,7 @@ pub fn show(
                     Some((_, result)) => Some((cell_text(Some(result)), matches!(result, LocResult::Counted(_)))),
                     None => loc.and_then(|l| l.lines(&row.path)).map(|n| (format_count(n), true)),
                 };
-                draw_columns(&painter, rect, fixed, code, n.size, parent.size, Some(n.files), Some(n.modified), text);
+                draw_columns(&painter, rect, fixed, code, n.size, parent.size, Some(n.files.into()), Some(n.modified), text);
 
                 if resp.double_clicked() && n.is_dir {
                     out.enter = Some(row.path.clone());
@@ -312,12 +312,12 @@ mod tests {
     use super::*;
 
     fn dir(children: Vec<Node>) -> Node {
-        Node { name: "root".into(), size: 0, files: 0, is_dir: true, modified: 0, children }
+        Node { name: "root".into(), size: 0, files: 0, is_dir: true, modified: 0, children: children.into() }
     }
 
     /// name, size, files, modified, lines
     fn sample() -> (Node, Vec<Option<u64>>) {
-        let mk = |name: &str, size: u64, files: u64, modified: i64| Node { name: name.into(), size, files, is_dir: false, modified, children: Vec::new() };
+        let mk = |name: &str, size: u64, files: u32, modified: i64| Node { name: name.into(), size, files, is_dir: false, modified, children: Box::default() };
         let node = dir(vec![mk("b", 50, 5, 300), mk("A", 90, 1, 100), mk("c", 70, 9, 200), mk("d", 10, 3, 400)]);
         (node, vec![Some(7), None, Some(30), Some(7)])
     }
@@ -362,7 +362,7 @@ mod tests {
 
     #[test]
     fn ties_break_by_size_then_name() {
-        let mk = |name: &str, size: u64| Node { name: name.into(), size, files: 1, is_dir: false, modified: 5, children: Vec::new() };
+        let mk = |name: &str, size: u64| Node { name: name.into(), size, files: 1, is_dir: false, modified: 5, children: Box::default() };
         let node = dir(vec![mk("z", 1), mk("b", 2), mk("a", 2)]);
         assert_eq!(sorted_children(&node, s(OutlineKey::Modified, true), |_| None), vec![2, 1, 0]);
         assert_eq!(sorted_children(&node, s(OutlineKey::Modified, false), |_| None), vec![2, 1, 0]);

@@ -1,14 +1,18 @@
+use std::cell::RefCell;
 use std::mem::size_of;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use super::{Listing, Node, Scanner};
+use super::{Listing, Scanner};
 
 /// Not exported by the libc crate.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
 const VDIR: u32 = 2;
-/// Number of files sharing this file's clone family; not exported by the libc crate.
-const ATTR_CMNEXT_CLONE_REFCNT: u32 = 0x0000_1000;
+
+thread_local! {
+    /// One listing buffer per scan thread, instead of a fresh 128 KB allocation per folder.
+    static BUF: RefCell<Vec<u8>> = RefCell::new(vec![0u8; 128 * 1024]);
+}
 
 /// Closes the directory descriptor on every return path.
 struct Fd(libc::c_int);
@@ -25,7 +29,7 @@ unsafe fn read<T: Copy>(p: *const u8) -> T {
 
 /// List `path` with getattrlistbulk(2). Returns false, having added nothing, when the
 /// folder cannot be opened or the call is not supported, so the caller can fall back.
-pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mut Listing) -> bool {
+pub(super) fn list(scanner: &Scanner, path: &Path, listing: &mut Listing) -> bool {
     let mut cpath = Vec::with_capacity(path.as_os_str().len() + 1);
     cpath.extend_from_slice(path.as_os_str().as_bytes());
     cpath.push(0);
@@ -34,7 +38,10 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
         return false;
     }
     let fd = Fd(fd);
+    BUF.with_borrow_mut(|buf| read_entries(scanner, path, &fd, buf, listing))
+}
 
+fn read_entries(scanner: &Scanner, path: &Path, fd: &Fd, buf: &mut [u8], listing: &mut Listing) -> bool {
     // Attributes are packed in the buffer in this bit order (common, then directory,
     // then file attributes), except that RETURNED_ATTRS
     // always comes first and ERROR directly after it.
@@ -51,10 +58,11 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
         volattr: 0,
         dirattr: libc::ATTR_DIR_MOUNTSTATUS,
         fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
-        // With FSOPT_ATTR_CMN_EXTENDED, forkattr holds extended common attributes.
-        forkattr: libc::ATTR_CMNEXT_PRIVATESIZE | libc::ATTR_CMNEXT_CLONEID | ATTR_CMNEXT_CLONE_REFCNT,
+        // With FSOPT_ATTR_CMN_EXTENDED, forkattr holds extended common attributes. The clone id
+        // costs nothing extra; the clone count and private size roughly double the time of the
+        // call, so they are not asked for here (see `private_size`).
+        forkattr: libc::ATTR_CMNEXT_CLONEID,
     };
-    let mut buf = vec![0u8; 128 * 1024];
     let mut first_call = true;
     loop {
         let count = unsafe { libc::getattrlistbulk(fd.0, (&raw mut attrs).cast(), buf.as_mut_ptr().cast(), buf.len(), libc::FSOPT_ATTR_CMN_EXTENDED as u64) };
@@ -69,7 +77,7 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
             return true;
         }
         first_call = false;
-        node.children.reserve(count as usize);
+        listing.children.reserve(count as usize);
 
         let mut entry = buf.as_ptr();
         for _ in 0..count {
@@ -88,9 +96,12 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                     p = p.add(4);
                 }
                 let mut name = String::new();
+                let mut cname: *const libc::c_char = std::ptr::null();
                 if common & libc::ATTR_CMN_NAME != 0 {
                     let r: libc::attrreference_t = read(p);
                     let start = p.offset(r.attr_dataoffset as isize);
+                    // NUL-terminated in the buffer; `attr_length` includes the terminator.
+                    cname = start.cast();
                     let bytes = std::slice::from_raw_parts(start, (r.attr_length as usize).saturating_sub(1));
                     name = String::from_utf8_lossy(bytes).into_owned();
                     p = p.add(size_of::<libc::attrreference_t>());
@@ -130,35 +141,52 @@ pub(super) fn list(scanner: &Scanner, path: &Path, node: &mut Node, listing: &mu
                     alloc = read(p);
                     p = p.add(8);
                 }
-                // Only APFS returns these; elsewhere the file counts in full.
-                let mut private = 0i64;
-                if ext & libc::ATTR_CMNEXT_PRIVATESIZE != 0 {
-                    private = read(p);
-                    p = p.add(8);
-                }
-                let mut clone_id = 0u64;
+                // Only APFS returns this; elsewhere the file counts in full.
+                let mut clone_id = None;
                 if ext & libc::ATTR_CMNEXT_CLONEID != 0 {
-                    clone_id = read(p);
-                    p = p.add(8);
-                }
-                let mut clone_refcount = 0u32;
-                if ext & ATTR_CMNEXT_CLONE_REFCNT != 0 {
-                    clone_refcount = read(p);
+                    clone_id = Some(read::<u64>(p));
                 }
                 entry = entry.add(len as usize);
 
                 if error != 0 || name.is_empty() {
                     listing.errors += 1;
                 } else if objtype == VDIR {
-                    scanner.push_dir(node, listing, path.join(&name), name, modified, dev as u64, mount_point);
+                    scanner.push_dir(listing, path.join(&name), name, modified, dev as u64, mount_point);
                 } else {
                     let mut size = scanner.dedup_hard_link(nlink as u64, dev as u64, ino, alloc.max(0) as u64);
-                    if size > 0 {
-                        size = scanner.dedup_clone(clone_refcount, dev as u64, clone_id, size, private.max(0) as u64);
+                    if let Some(id) = clone_id.filter(|_| size > 0) {
+                        if !scanner.seen_clones.insert(id) {
+                            size = private_size(fd.0, cname).map_or(size, |private| private.min(size));
+                        }
                     }
-                    listing.push_file(node, name, size, modified);
+                    listing.push_file(name, size, modified);
                 }
             }
         }
     }
+}
+
+/// The bytes only this file owns, by name within the open folder `dir`. APFS takes long to
+/// work this out, so it is asked only for files whose clone id was already seen in this scan.
+unsafe fn private_size(dir: libc::c_int, name: *const libc::c_char) -> Option<u64> {
+    #[repr(C, packed(4))]
+    struct Reply {
+        len: u32,
+        returned: libc::attribute_set_t,
+        private: i64,
+    }
+    let mut attrs = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: libc::ATTR_CMN_RETURNED_ATTRS,
+        volattr: 0,
+        dirattr: 0,
+        fileattr: 0,
+        forkattr: libc::ATTR_CMNEXT_PRIVATESIZE,
+    };
+    let mut reply: Reply = std::mem::zeroed();
+    let options = (libc::FSOPT_NOFOLLOW | libc::FSOPT_ATTR_CMN_EXTENDED) as libc::c_ulong;
+    let rc = libc::getattrlistat(dir, name, (&raw mut attrs).cast(), (&raw mut reply).cast(), size_of::<Reply>(), options);
+    let (returned, private) = (reply.returned, reply.private);
+    (rc == 0 && returned.forkattr & libc::ATTR_CMNEXT_PRIVATESIZE != 0).then_some(private.max(0) as u64)
 }

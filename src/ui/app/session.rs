@@ -163,7 +163,7 @@ mod tests {
 
     fn dir(name: &str, children: Vec<Node>) -> Node {
         let mut n = Node::dir(name.into(), 0);
-        n.children = children;
+        n.children = children.into();
         n.finalize();
         n
     }
@@ -186,7 +186,7 @@ mod tests {
     }
 
     fn index_of(n: &Node, name: &str) -> usize {
-        n.children.iter().position(|c| c.name == name).unwrap()
+        n.children.iter().position(|c| &*c.name == name).unwrap()
     }
 
     #[test]

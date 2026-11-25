@@ -58,7 +58,7 @@ pub fn spawn(path: PathBuf, progress: Arc<Progress>, notify: impl Fn() + Send + 
                     progress: progress.clone(),
                     seen_inodes: Mutex::new(HashSet::new()),
                     #[cfg(target_os = "macos")]
-                    seen_clones: Mutex::new(HashSet::new()),
+                    seen_clones: IdSet::default(),
                     skip: skip_list(&path),
                     root_dev: device(&meta),
                 };
@@ -119,9 +119,10 @@ struct Scanner {
     progress: Arc<Progress>,
     /// Hard-linked files are only counted once.
     seen_inodes: Mutex<HashSet<(u64, u64)>>,
-    /// APFS clone families whose shared blocks have been counted, by (device, clone id).
+    /// Clone ids of the files counted so far. A scan stays on one device, so the id alone
+    /// identifies the family.
     #[cfg(target_os = "macos")]
-    seen_clones: Mutex<HashSet<(u64, u64)>>,
+    seen_clones: IdSet,
     skip: Vec<PathBuf>,
     /// Device of the scan root; folders on other devices are not entered.
     root_dev: u64,
@@ -136,7 +137,7 @@ impl Scanner {
         self.progress.dirs.fetch_add(1, Ordering::Relaxed);
 
         let mut listing = Listing::default();
-        if !self.list(path, &mut node, &mut listing) {
+        if !self.list(path, &mut listing) {
             self.progress.errors.fetch_add(1, Ordering::Relaxed);
             return node;
         }
@@ -144,29 +145,27 @@ impl Scanner {
         self.progress.bytes.fetch_add(listing.bytes, Ordering::Relaxed);
         self.progress.errors.fetch_add(listing.errors, Ordering::Relaxed);
 
-        let dirs: Vec<Node> = listing
-            .subdirs
-            .into_par_iter()
-            .map(|(p, n, m)| self.scan_dir(&p, n, m))
-            .collect();
-        node.children.extend(dirs);
+        let mut children = listing.children;
+        children.par_extend(listing.subdirs.into_par_iter().map(|(p, n, m)| self.scan_dir(&p, n, m)));
+        // Boxing drops the spare capacity, which would otherwise stay for the life of the tree.
+        node.children = children.into_boxed_slice();
         node.finalize();
         node
     }
 
-    /// Read the entries of `path`: files go into `node.children`, folders into
+    /// Read the entries of `path`: files go into `listing.children`, folders into
     /// `listing.subdirs`. Returns false if the folder cannot be opened at all.
-    fn list(&self, path: &Path, node: &mut Node, listing: &mut Listing) -> bool {
+    fn list(&self, path: &Path, listing: &mut Listing) -> bool {
         // getattrlistbulk returns names and attributes for many entries per syscall,
         // instead of one lstat per entry. Fall back if it is unavailable for this folder.
         #[cfg(target_os = "macos")]
-        if macos::list(self, path, node, listing) {
+        if macos::list(self, path, listing) {
             return true;
         }
-        self.list_std(path, node, listing)
+        self.list_std(path, listing)
     }
 
-    fn list_std(&self, path: &Path, node: &mut Node, listing: &mut Listing) -> bool {
+    fn list_std(&self, path: &Path, listing: &mut Listing) -> bool {
         let Ok(entries) = fs::read_dir(path) else { return false };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -176,10 +175,10 @@ impl Scanner {
                 continue;
             };
             if meta.is_dir() {
-                self.push_dir(node, listing, entry.path(), name, mtime(&meta), device(&meta), false);
+                self.push_dir(listing, entry.path(), name, mtime(&meta), device(&meta), false);
             } else {
                 let size = self.allocated_size(&entry.path(), &meta);
-                listing.push_file(node, name, size, mtime(&meta));
+                listing.push_file(name, size, mtime(&meta));
             }
         }
         true
@@ -188,12 +187,12 @@ impl Scanner {
     /// Queue a folder for scanning. A folder on another filesystem is kept as an
     /// empty node so it still shows up, but is not entered.
     #[allow(clippy::too_many_arguments)]
-    fn push_dir(&self, node: &mut Node, listing: &mut Listing, path: PathBuf, name: String, modified: i64, dev: u64, mount_point: bool) {
+    fn push_dir(&self, listing: &mut Listing, path: PathBuf, name: String, modified: i64, dev: u64, mount_point: bool) {
         if self.skip.contains(&path) {
             return;
         }
         if is_boundary(self.root_dev, dev, mount_point) {
-            node.children.push(Node::dir(name, modified));
+            listing.children.push(Node::dir(name, modified));
         } else {
             listing.subdirs.push((path, name, modified));
         }
@@ -204,17 +203,6 @@ impl Scanner {
     fn dedup_hard_link(&self, nlink: u64, dev: u64, ino: u64, size: u64) -> u64 {
         if nlink > 1 && !self.seen_inodes.lock().unwrap().insert((dev, ino)) {
             return 0;
-        }
-        size
-    }
-
-    /// APFS clones share blocks, but each reports them in its allocated size. The
-    /// blocks a clone shares with its family are counted only for the first one seen;
-    /// blocks it owns (`private`, e.g. after an edit) are always counted.
-    #[cfg(target_os = "macos")]
-    fn dedup_clone(&self, refcount: u32, dev: u64, clone_id: u64, size: u64, private: u64) -> u64 {
-        if refcount > 1 && private < size && !self.seen_clones.lock().unwrap().insert((dev, clone_id)) {
-            return private;
         }
         size
     }
@@ -246,9 +234,54 @@ impl Scanner {
     }
 }
 
+/// A concurrent set of ids, split into shards so the scan threads rarely wait on each other.
+/// Every file with data on APFS goes through it, so it uses a cheap hash instead of SipHash.
+#[cfg(target_os = "macos")]
+struct IdSet {
+    shards: [Mutex<HashSet<u64, std::hash::BuildHasherDefault<IdHasher>>>; 64],
+}
+
+#[cfg(target_os = "macos")]
+impl Default for IdSet {
+    fn default() -> Self {
+        Self { shards: std::array::from_fn(|_| Mutex::default()) }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl IdSet {
+    /// Returns false if `id` was already in the set.
+    fn insert(&self, id: u64) -> bool {
+        // The top bits of the product pick the shard; hashbrown uses the top 7 and the low bits.
+        let shard = (id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 51) as usize % self.shards.len();
+        self.shards[shard].lock().unwrap().insert(id)
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct IdHasher(u64);
+
+#[cfg(target_os = "macos")]
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only u64 ids are hashed");
+    }
+
+    fn write_u64(&mut self, id: u64) {
+        self.0 = id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
 /// Result of reading a single folder, before recursing into its subfolders.
 #[derive(Default)]
 struct Listing {
+    /// Files, and folders that are not entered.
+    children: Vec<Node>,
     subdirs: Vec<(PathBuf, String, i64)>,
     files: u64,
     bytes: u64,
@@ -256,10 +289,10 @@ struct Listing {
 }
 
 impl Listing {
-    fn push_file(&mut self, node: &mut Node, name: String, size: u64, modified: i64) {
+    fn push_file(&mut self, name: String, size: u64, modified: i64) {
         self.files += 1;
         self.bytes += size;
-        node.children.push(Node::file(name, size, modified));
+        self.children.push(Node::file(name, size, modified));
     }
 }
 
@@ -269,7 +302,7 @@ mod tests {
 
     fn scanner(root: &Path) -> Scanner {
         let root_dev = device(&fs::symlink_metadata(root).unwrap());
-        Scanner { progress: Arc::default(), seen_inodes: Mutex::default(), seen_clones: Mutex::default(), skip: Vec::new(), root_dev }
+        Scanner { progress: Arc::default(), seen_inodes: Mutex::default(), seen_clones: IdSet::default(), skip: Vec::new(), root_dev }
     }
 
     #[test]
@@ -316,16 +349,15 @@ mod tests {
         let root = tmp.join("scanroot");
         let s = scanner(&root);
         // Record what the bulk call reports for the mount point.
-        let mut node = Node::dir(String::new(), 0);
         let mut listing = Listing::default();
-        assert!(macos::list(&s, &root, &mut node, &mut listing));
+        assert!(macos::list(&s, &root, &mut listing));
         assert!(listing.subdirs.is_empty(), "mount point was queued for scanning");
-        assert!(node.children.iter().any(|c| c.name == "mnt" && c.is_dir && c.children.is_empty()));
+        assert!(listing.children.iter().any(|c| &*c.name == "mnt" && c.is_dir && c.children.is_empty()));
 
         let progress: Arc<Progress> = Arc::default();
         let rx = spawn(root.clone(), progress, || {});
         let ScanResult::Done { root: tree, .. } = rx.recv().unwrap() else { panic!("scan failed") };
-        let mnt_node = tree.children.iter().find(|c| c.name == "mnt").expect("mount point still listed");
+        let mnt_node = tree.children.iter().find(|c| &*c.name == "mnt").expect("mount point still listed");
         assert!(mnt_node.is_dir && mnt_node.children.is_empty() && mnt_node.size == 0);
         assert!(tree.size < 100_000, "image contents were counted: {}", tree.size);
 
@@ -361,12 +393,11 @@ mod tests {
 
     /// Flatten a folder tree into sorted (path, size, is_dir, modified) rows using one lister.
     fn walk(s: &Scanner, path: &Path, use_bulk: bool, prefix: &str, out: &mut Vec<(String, u64, bool, i64)>) {
-        let mut node = Node::dir(String::new(), 0);
         let mut listing = Listing::default();
-        let ok = if use_bulk { macos::list(s, path, &mut node, &mut listing) } else { s.list_std(path, &mut node, &mut listing) };
+        let ok = if use_bulk { macos::list(s, path, &mut listing) } else { s.list_std(path, &mut listing) };
         assert!(ok, "cannot list {}", path.display());
         assert_eq!(listing.errors, 0);
-        out.extend(node.children.iter().map(|c| (format!("{prefix}/{}", c.name), c.size, false, c.modified)));
+        out.extend(listing.children.iter().map(|c| (format!("{prefix}/{}", c.name), c.size, false, c.modified)));
         for (p, n, m) in &listing.subdirs {
             out.push((format!("{prefix}/{n}"), 0, true, *m));
             walk(s, p, use_bulk, &format!("{prefix}/{n}"), out);
@@ -417,3 +448,6 @@ mod windows_tests {
         assert_eq!(tree.size, 350_000);
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod bench;

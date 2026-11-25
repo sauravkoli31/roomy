@@ -56,7 +56,7 @@ impl App {
         ui.add_space(8.0);
 
         let second = if n.is_dir { ("Modified", format_date_long(n.modified)) } else { ("Kind", kind_label(&n.name, n.is_dir)) };
-        let first = if n.is_dir { ("Files", format_count(n.files)) } else { ("Modified", format_date_long(n.modified)) };
+        let first = if n.is_dir { ("Files", format_count(n.files.into())) } else { ("Modified", format_date_long(n.modified)) };
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
         let tile_w = (row.width() - 8.0) / 2.0;
         for (i, (label, value)) in [first, second].iter().enumerate() {

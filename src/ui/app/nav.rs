@@ -41,7 +41,7 @@ pub(super) fn resolve_lexical(root: &Node, root_path: &Path, target: &Path) -> O
     let mut index_path = Vec::new();
     for comp in rel.components() {
         let name = comp.as_os_str().to_string_lossy();
-        let i = node.children.iter().position(|c| c.name == name)?;
+        let i = node.children.iter().position(|c| *c.name == *name)?;
         index_path.push(i);
         node = &node.children[i];
     }
@@ -73,20 +73,20 @@ mod tests {
     #[test]
     fn empty_zero_byte_dir_is_not_openable() {
         let mut full = Node::dir("full".into(), 0);
-        full.children = vec![Node::file("f".into(), 5, 0)];
+        full.children = vec![Node::file("f".into(), 5, 0)].into();
         full.finalize();
         let mut root = Node::dir("r".into(), 0);
-        root.children = vec![Node::dir("mnt".into(), 0), full];
+        root.children = vec![Node::dir("mnt".into(), 0), full].into();
         root.finalize();
         let root_path = Path::new("/r");
         assert_eq!(openable_in_tree(&root, root_path, Path::new("/r/mnt")), None);
-        let i = root.children.iter().position(|c| c.name == "full").unwrap();
+        let i = root.children.iter().position(|c| &*c.name == "full").unwrap();
         assert_eq!(openable_in_tree(&root, root_path, Path::new("/r/full")), Some(vec![i]));
     }
 
     fn dir(name: &str, children: Vec<Node>) -> Node {
         let mut n = Node::dir(name.into(), 0);
-        n.children = children;
+        n.children = children.into();
         n
     }
 

@@ -29,14 +29,16 @@ mod tests {
         };
         fn build(depth: u32, next: &mut dyn FnMut() -> u64) -> Node {
             let mut dir = Node::dir(format!("Dir{}", next() % 50), 0);
+            let mut kids = Vec::new();
             for _ in 0..(next() % 30 + 10) {
                 if depth < 4 && next() % 5 == 0 {
-                    dir.children.push(build(depth + 1, next));
+                    kids.push(build(depth + 1, next));
                 } else {
                     let name = format!("{}{}", next() % 7, NAMES[(next() % NAMES.len() as u64) as usize]);
-                    dir.children.push(Node::file(name, next() % 40 * 4096, 0));
+                    kids.push(Node::file(name, next() % 40 * 4096, 0));
                 }
             }
+            dir.children = kids.into();
             dir.finalize();
             dir
         }

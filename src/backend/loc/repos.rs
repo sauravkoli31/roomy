@@ -29,14 +29,14 @@ pub fn find_repos(root: &Node) -> Vec<Repo> {
 }
 
 fn visit(node: &Node, path: &mut Vec<usize>, out: &mut Vec<Repo>) {
-    let me = node.children.iter().find(|c| c.name == ".git").map(|git| {
+    let me = node.children.iter().find(|c| &*c.name == ".git").map(|git| {
         let kind = if git.is_dir { RepoKind::Repo } else { RepoKind::Linked };
         out.push(Repo { path: path.clone(), kind, size: node.size, nested: Vec::new() });
         out.len() - 1
     });
     let first_nested = out.len();
     for (i, child) in node.children.iter().enumerate() {
-        if child.is_dir && child.name != ".git" {
+        if child.is_dir && &*child.name != ".git" {
             path.push(i);
             visit(child, path, out);
             path.pop();
@@ -51,7 +51,7 @@ fn dir_of(root_dir: &Path, root: &Node, path: &[usize]) -> PathBuf {
     let mut dir = root_dir.to_path_buf();
     for k in 1..=path.len() {
         if let Some(n) = root.get(&path[..k]) {
-            dir.push(&n.name);
+            dir.push(&*n.name);
         }
     }
     dir
@@ -79,7 +79,7 @@ mod tests {
 
     fn dir(name: &str, children: Vec<Node>) -> Node {
         let mut d = Node::dir(name.into(), 0);
-        d.children = children;
+        d.children = children.into();
         d.finalize();
         d
     }
@@ -97,8 +97,8 @@ mod tests {
         ]);
         let repos = find_repos(&root);
         let paths: Vec<_> = repos.iter().map(|r| (r.path.clone(), r.kind)).collect();
-        let app = root.children.iter().position(|c| c.name == "app").unwrap();
-        let lib = root.children.iter().position(|c| c.name == "lib").unwrap();
+        let app = root.children.iter().position(|c| &*c.name == "app").unwrap();
+        let lib = root.children.iter().position(|c| &*c.name == "lib").unwrap();
         assert_eq!(paths, vec![(vec![], RepoKind::Repo), (vec![app], RepoKind::Linked), (vec![lib, 0], RepoKind::Repo)]);
         // Root lists both nested repos; nothing inside .git is reported.
         assert_eq!(repos[0].nested, vec![vec![app], vec![lib, 0]]);
@@ -117,9 +117,9 @@ mod tests {
             dir("a", vec![dir("b", vec![dir(".git", vec![]), dir("c", vec![dir(".git", vec![])])])]),
         ]);
         let tops: Vec<_> = jobs_for(std::path::Path::new("/s"), &root, &find_repos(&root)).into_iter().map(|j| (j.path, j.top)).collect();
-        let a = root.children.iter().position(|c| c.name == "a").unwrap();
+        let a = root.children.iter().position(|c| &*c.name == "a").unwrap();
         let b = vec![a, 0];
-        let c = root.get(&b).unwrap().children.iter().position(|n| n.name == "c").unwrap();
+        let c = root.get(&b).unwrap().children.iter().position(|n| &*n.name == "c").unwrap();
         assert!(tops.contains(&(vec![], vec![])));
         assert!(tops.contains(&(b.clone(), vec![])));
         assert!(tops.contains(&([b.as_slice(), &[c]].concat(), vec![])));

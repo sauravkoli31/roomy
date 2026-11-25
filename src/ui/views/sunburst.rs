@@ -110,7 +110,7 @@ pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, loc: Option<LocView>, 
     for s in segments.iter().filter(|s| !zooming && s.depth <= 1.0) {
         let Some(child) = s.path.as_ref().and_then(|p| node.get(p)) else { continue };
         let mid_r = r0 + (s.depth + 0.5) * ring;
-        let galley = painter.layout_no_wrap(child.name.clone(), theme::medium(11.0), theme::BG);
+        let galley = painter.layout_no_wrap(child.name.to_string(), theme::medium(11.0), theme::BG);
         // Horizontal text must fit both across the ring and along the arc at this angle.
         let a = (s.a0 + s.a1) * 0.5 - TAU / 4.0;
         let (w, h) = (galley.size().x + 8.0, galley.size().y);
@@ -131,7 +131,7 @@ pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, loc: Option<LocView>, 
     painter.circle(center, r0 - 4.0, disc_fill, Stroke::new(1.0, Color32::from_rgb(0x38, 0x38, 0x3B)));
     painter.text(center - vec2(0.0, 24.0), Align2::CENTER_CENTER, ellipsize(&shown.name, 20), theme::regular(12.0), theme::TEXT_3);
     painter.text(center, Align2::CENTER_CENTER, format_size(shown.size), theme::semibold((r0 * 0.3).clamp(20.0, 32.0)), theme::TEXT);
-    let sub = if center_hovered { "Go up one level".to_owned() } else { format!("{} files", format_count(shown.files)) };
+    let sub = if center_hovered { "Go up one level".to_owned() } else { format!("{} files", format_count(shown.files.into())) };
     painter.text(center + vec2(0.0, 24.0), Align2::CENTER_CENTER, sub, theme::mono(11.0), theme::TEXT_4);
 
     painter.text(
@@ -169,7 +169,7 @@ pub fn show(ui: &mut Ui, node: &Node, zoom: Option<Zoom>, loc: Option<LocView>, 
 pub fn hover_card(ui: &mut Ui, root: &Node, path: &[usize], n: &Node, parent: &Node, color: Color32, extra: Option<String>) {
     ui.set_min_width(180.0);
     ui.spacing_mut().item_spacing.y = 3.0;
-    let names: Vec<&str> = (1..=path.len()).filter_map(|k| root.get(&path[..k])).map(|n| n.name.as_str()).collect();
+    let names: Vec<&str> = (1..=path.len()).filter_map(|k| root.get(&path[..k])).map(|n| n.name.as_ref()).collect();
     let label = if names.len() > 2 { format!("…/{}", names[names.len() - 2..].join(" / ")) } else { names.join(" / ") };
     ui.horizontal(|ui| {
         let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
@@ -180,7 +180,7 @@ pub fn hover_card(ui: &mut Ui, root: &Node, path: &[usize], n: &Node, parent: &N
     ui.label(egui_text(&format!("{} · {pct:.1}% of {}", format_size(n.size), parent.name), theme::mono(12.0), theme::TEXT));
     let sub = if n.is_dir {
         let dirs = n.children.iter().filter(|c| c.is_dir).count();
-        format!("{} folders · {} files · click to open", format_count(dirs as u64), format_count(n.files))
+        format!("{} folders · {} files · click to open", format_count(dirs as u64), format_count(n.files.into()))
     } else {
         format!("{} · click to select", crate::ui::format::kind_label(&n.name, false))
     };
@@ -305,10 +305,10 @@ mod tests {
 
     fn tree() -> Node {
         let mut a = Node::dir("a".into(), 0);
-        a.children = vec![Node::file("x".into(), 30, 0), Node::file("y".into(), 10, 0)];
+        a.children = vec![Node::file("x".into(), 30, 0), Node::file("y".into(), 10, 0)].into();
         a.finalize();
         let mut root = Node::dir("root".into(), 0);
-        root.children = vec![Node::file("big".into(), 60, 0), a];
+        root.children = vec![Node::file("big".into(), 60, 0), a].into();
         root.finalize();
         root
     }

@@ -35,7 +35,7 @@ pub fn show_path_list(ui: &mut Ui, node: &Node, title: &str, items: &[(Vec<usize
                 .clone()
                 .map(|i| {
                     let mut cur = node;
-                    items[i].0.iter().filter_map(|&k| { cur = cur.children.get(k)?; Some(cur.name.as_str()) }).collect()
+                    items[i].0.iter().filter_map(|&k| { cur = cur.children.get(k)?; Some(cur.name.as_ref()) }).collect()
                 })
                 .collect();
             let text_w = (ui.available_width() - 10.0 - 310.0).max(40.0);

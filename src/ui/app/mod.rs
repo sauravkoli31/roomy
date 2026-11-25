@@ -519,7 +519,7 @@ impl App {
         let mut path = self.root_path().to_path_buf();
         for k in 1..=abs.len() {
             if let Some(n) = self.node(&abs[..k]) {
-                path.push(&n.name);
+                path.push(&*n.name);
             }
         }
         path
@@ -691,7 +691,7 @@ impl App {
                         name: if r.path.is_empty() {
                             display_name(&root, &session.root_path, true)
                         } else {
-                            (1..=r.path.len()).filter_map(|k| root.get(&r.path[..k])).map(|n| n.name.as_str()).collect::<Vec<_>>().join("/")
+                            (1..=r.path.len()).filter_map(|k| root.get(&r.path[..k])).map(|n| n.name.as_ref()).collect::<Vec<_>>().join("/")
                         },
                         kind: r.kind,
                         size: r.size,
@@ -863,9 +863,9 @@ fn search_id() -> egui::Id {
 /// The root node's name is its full path; show just the last component.
 fn display_name(n: &Node, root_path: &Path, is_root: bool) -> String {
     if is_root {
-        root_path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| n.name.clone())
+        root_path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| n.name.to_string())
     } else {
-        n.name.clone()
+        n.name.to_string()
     }
 }
 
