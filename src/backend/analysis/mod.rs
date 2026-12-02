@@ -1,3 +1,4 @@
+pub mod cleanup;
 pub mod search;
 pub mod stats;
 pub mod type_files;

@@ -3,5 +3,7 @@ pub mod filetype;
 pub mod loc;
 pub mod model;
 pub mod platform;
+pub mod prune;
 pub mod scan;
+pub mod trash;
 pub mod update;

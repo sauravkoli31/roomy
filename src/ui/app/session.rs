@@ -9,6 +9,7 @@ use super::nav::openable_in_tree;
 use super::{LocState, Summary};
 use crate::backend::analysis::type_files::TypeFilter;
 use crate::backend::model::Node;
+use crate::backend::prune::{self, Remap};
 use crate::ui::anim::Transition;
 
 pub(super) struct ScanSession {
@@ -76,6 +77,21 @@ impl ScanSession {
         let anim = Transition::between(&self.nav, &next);
         self.back.push(std::mem::replace(&mut self.nav, next));
         Some(anim)
+    }
+
+    /// Take the items at `paths` out of the tree and move every stored index path to the new tree.
+    /// The folder on screen falls back to its nearest surviving ancestor; history entries, the
+    /// selection and expanded rows inside a removed item are dropped. Line counts are not touched.
+    pub(super) fn remove(&mut self, paths: &[Vec<usize>]) -> Remap {
+        // Copies the tree only while a background job still reads the old one.
+        let remap = prune::remove(Arc::make_mut(&mut self.root), paths);
+        self.nav = remap.nearest(&self.nav);
+        for history in [&mut self.back, &mut self.forward] {
+            *history = history.iter().filter_map(|p| remap.translate(p)).collect();
+        }
+        self.selected = self.selected.take().and_then(|p| remap.translate(&p));
+        self.expanded = self.expanded.iter().filter_map(|p| remap.translate(p)).collect();
+        remap
     }
 }
 
@@ -187,6 +203,24 @@ mod tests {
 
     fn index_of(n: &Node, name: &str) -> usize {
         n.children.iter().position(|c| &*c.name == name).unwrap()
+    }
+
+    #[test]
+    fn removal_moves_the_view_to_the_nearest_surviving_ancestor() {
+        let mut s = session("/data", data());
+        let users = index_of(&s.root, "Users");
+        let docs = vec![users, 0, 0];
+        s.nav = docs.clone();
+        s.back = vec![vec![], docs.clone(), vec![users]];
+        s.selected = Some([docs.as_slice(), &[0]].concat());
+        s.expanded = HashSet::from([docs.clone(), vec![users]]);
+        s.remove(&[vec![users, 0]]); // Users/x
+        let users = index_of(&s.root, "Users");
+        assert_eq!(s.nav, vec![users]);
+        assert_eq!(s.back, vec![vec![], vec![users]]);
+        assert_eq!(s.selected, None);
+        assert_eq!(s.expanded, HashSet::from([vec![users]]));
+        assert_eq!((s.root.size, s.root.files), (0, 0));
     }
 
     #[test]

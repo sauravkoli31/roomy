@@ -7,6 +7,7 @@ use crate::backend::analysis::stats::Stats;
 use crate::backend::filetype::Category;
 use crate::backend::loc;
 use crate::backend::platform::{reveal, reveal_label};
+use crate::backend::trash::bin_name;
 use crate::ui::colors::{language_color, CategoryColor};
 use crate::ui::format::{format_count, format_date_long, format_size, kind_label, lines_of_code};
 use crate::ui::theme;
@@ -134,7 +135,14 @@ impl App {
             }
         }
 
+        let mut trash = false;
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            // Bottom-up: this row sits under the other two buttons.
+            let label = format!("Move to {}", bin_name());
+            let blocked = if target.is_empty() { Some("The scanned folder itself can't be moved") } else { self.trash_blocked() };
+            let button = ui.add_enabled_ui(blocked.is_none(), |ui| theme::pill_button(ui, &label, vec2(ui.available_width(), 34.0))).inner;
+            trash = button.on_disabled_hover_text(blocked.unwrap_or_default()).on_hover_text(format!("{label} ({})", trash_shortcut())).clicked();
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 8.0) / 2.0;
                 if theme::pill_button(ui, reveal_label(), vec2(w, 34.0)).on_hover_text(path.display().to_string()).clicked() {
@@ -149,6 +157,17 @@ impl App {
         if let Some(s) = select {
             self.set_selected(s);
         }
+        if trash {
+            self.request_trash(vec![target]);
+        }
+    }
+}
+
+fn trash_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘⌫"
+    } else {
+        "Ctrl+Delete"
     }
 }
 

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Key, Margin, Modifiers, RichText, Ui};
 
+use crate::backend::analysis::cleanup::{self, Match};
 use crate::backend::analysis::search::{self, MAX_RESULTS};
 use crate::backend::analysis::stats::Stats;
 use crate::backend::filetype::Category;
@@ -26,6 +27,7 @@ mod footer;
 mod inspector;
 mod jobs;
 mod nav;
+mod removal;
 mod session;
 mod sidebar;
 mod toolbar;
@@ -53,11 +55,12 @@ enum View {
     Types,
     Largest,
     Repos,
+    Cleanup,
 }
 
 impl View {
-    const ALL: [View; 6] = [View::Sunburst, View::Treemap, View::Outline, View::Types, View::Largest, View::Repos];
-    const LABELS: [&'static str; 6] = ["Sunburst", "Treemap", "Outline", "Types", "Largest", "Repos"];
+    const ALL: [View; 7] = [View::Sunburst, View::Treemap, View::Outline, View::Types, View::Largest, View::Repos, View::Cleanup];
+    const LABELS: [&'static str; 7] = ["Sunburst", "Treemap", "Outline", "Types", "Largest", "Repos", "Cleanup"];
 }
 
 struct ActiveScan {
@@ -174,6 +177,19 @@ pub struct App {
     search_jobs: Jobs<(Vec<usize>, String), Option<Matches>>,
     type_files: Option<TypeCache>,
     type_jobs: Jobs<(Vec<usize>, TypeFilter), Option<TypeFiles>>,
+    /// Reclaimable items below a folder, for the Cleanup view.
+    cleanup: Option<(Vec<usize>, Vec<Match>)>,
+    cleanup_jobs: Jobs<Vec<usize>, Option<Vec<Match>>>,
+    /// Items ticked in the Cleanup view (absolute index paths).
+    checked: HashSet<Vec<usize>>,
+    /// Items that could not be moved to the Trash, and why.
+    trash_failed: HashMap<Vec<usize>, String>,
+    /// Items waiting for the user's confirmation.
+    confirm: Option<removal::Confirm>,
+    /// The batch being moved to the Trash.
+    trashing: Option<removal::Trashing>,
+    /// How the last batch went.
+    notice: Option<removal::Notice>,
     view: View,
     color_mode: ColorMode,
     scan: Option<ActiveScan>,
@@ -198,7 +214,16 @@ impl App {
         let volume_rx = platform::watch_volumes(volumes.clone(), move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
         let update_rx = update::check_in_background(move || ctx.request_repaint());
-        let mut app = Self {
+        let mut app = Self::with_sources(&cc.egui_ctx, volumes, volume_rx, update_rx);
+        if let Some(path) = initial {
+            app.start_scan(path, &cc.egui_ctx);
+        }
+        app
+    }
+
+    /// The app with nothing scanned, fed by the given volume and update channels.
+    fn with_sources(ctx: &egui::Context, volumes: Vec<Volume>, volume_rx: mpsc::Receiver<Vec<Volume>>, update_rx: mpsc::Receiver<Release>) -> Self {
+        Self {
             volumes,
             volume_rx,
             places: load_places(),
@@ -212,15 +237,22 @@ impl App {
             viewing_saved: false,
             hovered: None,
             stats: None,
-            stats_jobs: Jobs::new(cc.egui_ctx.clone()),
+            stats_jobs: Jobs::new(ctx.clone()),
             insp_types: None,
-            insp_jobs: Jobs::new(cc.egui_ctx.clone()),
+            insp_jobs: Jobs::new(ctx.clone()),
             search: String::new(),
             query_changed: (String::new(), Instant::now()),
             search_results: None,
-            search_jobs: Jobs::new(cc.egui_ctx.clone()),
+            search_jobs: Jobs::new(ctx.clone()),
             type_files: None,
-            type_jobs: Jobs::new(cc.egui_ctx.clone()),
+            type_jobs: Jobs::new(ctx.clone()),
+            cleanup: None,
+            cleanup_jobs: Jobs::new(ctx.clone()),
+            checked: HashSet::new(),
+            trash_failed: HashMap::new(),
+            confirm: None,
+            trashing: None,
+            notice: None,
             view: View::Sunburst,
             color_mode: ColorMode::Size,
             scan: None,
@@ -228,11 +260,7 @@ impl App {
             anim: None,
             repo_sort: repos::Sort::default(),
             outline_sort: list::OutlineSort::default(),
-        };
-        if let Some(path) = initial {
-            app.start_scan(path, &cc.egui_ctx);
         }
-        app
     }
 
     /// What the main area shows.
@@ -292,6 +320,11 @@ impl App {
         self.search_jobs.clear();
         self.type_files = None;
         self.type_jobs.clear();
+        self.cleanup = None;
+        self.cleanup_jobs.clear();
+        self.checked.clear();
+        self.trash_failed.clear();
+        self.confirm = None;
         self.anim = None;
     }
 
@@ -317,6 +350,8 @@ impl App {
         let ctx = ctx.clone();
         let rx = scan::spawn(path.clone(), progress.clone(), move || ctx.request_repaint());
         self.error = None;
+        // What the last cleanup moved says nothing about the tree this scan will bring.
+        self.notice = None;
         let total = scan_total(&path, &self.volumes, &self.recent);
         let now = Instant::now();
         self.scan = Some(ActiveScan { path, progress, rx, started: now, total, anim: ScanAnim::new(), last_frame: now });
@@ -373,20 +408,7 @@ impl App {
 
     fn start_loc(&mut self, ctx: &egui::Context) {
         let Some(session) = &mut self.session else { return };
-        let root = &session.root;
-        let repos = loc::find_repos(root);
-        let jobs = loc::jobs_for(&session.root_path, root, &repos);
-        let cancel = Arc::new(AtomicBool::new(false));
-        let ctx = ctx.clone();
-        let rx = loc::worker::spawn(jobs, root.clone(), cancel.clone(), move || ctx.request_repaint());
-        session.loc = Some(LocState {
-            kinds: repos.iter().map(|r| (r.path.clone(), r.kind)).collect(),
-            results: repos.iter().map(|r| (r.path.clone(), loc::LocResult::Pending)).collect(),
-            repos,
-            lines: HashMap::new(),
-            rx: Some(rx),
-            cancel,
-        });
+        session.loc = Some(LocState::start(&session.root, &session.root_path, ctx));
     }
 
     /// Saved sessions keep counting in the background, so every session is drained.
@@ -408,6 +430,9 @@ impl App {
         }
         if let Some(((nav, filter), Some(files))) = self.type_jobs.poll() {
             self.type_files = Some((nav, filter, files));
+        }
+        if let Some((nav, Some(matches))) = self.cleanup_jobs.poll() {
+            self.cleanup = Some((nav, matches));
         }
     }
 
@@ -453,6 +478,16 @@ impl App {
                     pending.types = self.type_jobs.pending();
                 }
             }
+        }
+
+        if self.view != View::Cleanup || self.cleanup.as_ref().is_some_and(|(p, _)| *p == nav) {
+            self.cleanup_jobs.clear();
+        } else {
+            if !self.cleanup_jobs.requested(&nav) {
+                let (root, nav, dir, home) = (root.clone(), nav.clone(), self.full_path(&nav), cleanup::home_dir());
+                self.cleanup_jobs.request(nav.clone(), move || root.get(&nav).map(|cur| cleanup::find(cur, &dir, home.as_deref())));
+            }
+            pending.cleanup = self.cleanup_jobs.pending();
         }
 
         if matches!(self.view, View::Types | View::Largest) {
@@ -585,6 +620,12 @@ impl App {
             }
         }
         let typing = ctx.wants_keyboard_input();
+        // ⌘⌫ as in Finder (Ctrl+Backspace or Ctrl+Delete elsewhere). Consumed, so it does not also go up.
+        if !typing && (cmd(Key::Backspace) | cmd(Key::Delete)) {
+            if let Some(target) = self.trash_target() {
+                self.request_trash(vec![target]);
+            }
+        }
         if !typing && ctx.input(|i| i.key_pressed(Key::Backspace) || i.pointer.button_clicked(egui::PointerButton::Extra1)) {
             self.go_up();
         }
@@ -703,6 +744,7 @@ impl App {
                 repo_action = repos::show(ui, &rows, &mut sort, self.selected());
                 repo_sort = Some(sort);
             }
+            View::Cleanup => self.cleanup_content(ui, pending.cleanup),
         }
         if let Some(sort) = repo_sort {
             self.repo_sort = sort;
@@ -732,13 +774,17 @@ impl eframe::App for App {
         self.poll_scan(ctx);
         self.poll_loc();
         self.poll_jobs();
+        self.poll_trash(ctx);
 
         let dropped = ctx.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
         if let Some(path) = dropped {
             let dir = if path.is_dir() { path } else { path.parent().map(Path::to_path_buf).unwrap_or(path) };
             self.open_location(dir, ctx);
         }
-        self.handle_keys(ctx);
+        // The confirmation takes the keyboard while it is open.
+        if !self.confirming() {
+            self.handle_keys(ctx);
+        }
         if self.anim.as_ref().is_some_and(|a| a.finished()) || ctx.input(|i| i.pointer.any_pressed()) {
             self.anim = None;
         }
@@ -780,11 +826,15 @@ impl eframe::App for App {
         let fill = if main_area == MainArea::Progress { theme::INK } else { theme::BG };
         egui::CentralPanel::default().frame(theme::frame(fill, Margin::same(16))).show(ctx, |ui| {
             match main_area {
-                MainArea::Session => action = self.content(ui),
+                MainArea::Session => {
+                    self.removal_status(ui);
+                    action = self.content(ui);
+                }
                 MainArea::Progress | MainArea::Empty => self.empty_state(ui),
             }
         });
         self.apply(action);
+        self.confirm_dialog(ctx);
         footer::drop_highlight(ctx);
     }
 }
@@ -797,6 +847,7 @@ struct Pending {
     search: bool,
     stats: bool,
     types: bool,
+    cleanup: bool,
 }
 
 /// A spinner row above a list whose previous result stays visible while a new one is computed.
