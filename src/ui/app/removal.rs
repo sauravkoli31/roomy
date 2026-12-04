@@ -13,7 +13,7 @@ use crate::backend::analysis::cleanup::Match;
 use crate::backend::loc;
 use crate::backend::model::Node;
 use crate::backend::prune::Remap;
-use crate::backend::trash::{self, bin_name, Item, Outcome};
+use crate::backend::trash::{self, bin_name, Item, Mode, Outcome, NO_TRASH};
 use crate::ui::format::{format_count, format_files, format_size};
 use crate::ui::theme;
 use crate::ui::views::cleanup as view;
@@ -21,12 +21,14 @@ use crate::ui::views::cleanup as view;
 /// Items waiting for the user's yes: absolute index paths, none inside another.
 pub(super) struct Confirm {
     items: Vec<Vec<usize>>,
+    mode: Mode,
 }
 
 /// A batch being moved.
 pub(super) struct Trashing {
     /// The tree the index paths belong to. A rescan replaces the tree, and the paths with it.
     tree: Weak<Node>,
+    mode: Mode,
     items: Vec<Entry>,
     /// What happened to the first items, in order.
     outcomes: Vec<Outcome>,
@@ -45,6 +47,8 @@ pub(super) struct Notice {
     text: String,
     /// (item, why it stayed).
     failures: Vec<(String, String)>,
+    /// Items that stayed because their disk has no Trash. They can be deleted permanently instead.
+    no_trash: usize,
 }
 
 /// Failures listed in the notice before "and N more".
@@ -83,15 +87,25 @@ fn about(bytes: u64) -> String {
     format!("about {}", format_size(bytes))
 }
 
-fn result_text(moved: usize, bytes: u64, gone: usize, bin: &str) -> String {
+/// "3 items are on a disk that has no Trash, so they were left in place."
+fn no_trash_text(count: usize, bin: &str) -> String {
+    match count {
+        1 => format!("1 item is on a disk that has no {bin}, so it was left in place."),
+        n => format!("{} items are on a disk that has no {bin}, so they were left in place.", format_count(n as u64)),
+    }
+}
+
+fn result_text(mode: Mode, moved: usize, bytes: u64, gone: usize, bin: &str) -> String {
     let already = match gone {
         0 => String::new(),
         1 => "1 item was already gone.".into(),
         n => format!("{} items were already gone.", format_count(n as u64)),
     };
     match (moved, gone) {
+        (0, 0) if mode == Mode::Delete => "Nothing was deleted.".into(),
         (0, 0) => "Nothing was moved.".into(),
         (0, _) => already,
+        _ if mode == Mode::Delete => format!("Permanently deleted {}. {already}", about(bytes)).trim_end().to_owned(),
         _ => format!("Moved {} to the {bin}. Empty the {bin} to free the space. {already}", about(bytes)).trim_end().to_owned(),
     }
 }
@@ -155,7 +169,7 @@ impl App {
         if self.scan.is_some() {
             Some("Not available while a scan is running")
         } else if self.trashing.is_some() {
-            Some("Items are already being moved")
+            Some("Items are already being removed")
         } else {
             None
         }
@@ -163,13 +177,22 @@ impl App {
 
     /// Ask whether to move these items (absolute index paths) to the Trash.
     pub(super) fn request_trash(&mut self, items: Vec<Vec<usize>>) {
+        self.request_removal(items, Mode::Trash);
+    }
+
+    fn request_removal(&mut self, items: Vec<Vec<usize>>, mode: Mode) {
         if self.trash_blocked().is_some() {
             return;
         }
         let items: Vec<_> = top_level(items).into_iter().filter(|p| self.node(p).is_some()).collect();
         if !items.is_empty() {
-            self.confirm = Some(Confirm { items });
+            self.confirm = Some(Confirm { items, mode });
         }
+    }
+
+    /// The items the last attempts left in place because their disk has no Trash.
+    fn without_trash(&self) -> Vec<Vec<usize>> {
+        self.trash_failed.iter().filter(|(_, why)| *why == NO_TRASH).map(|(p, _)| p.clone()).collect()
     }
 
     /// The item in the details panel, if it can be removed (the scanned folder itself cannot).
@@ -202,6 +225,7 @@ impl App {
         rows.sort_by(|a, b| b.2.cmp(&a.2));
         let total: u64 = rows.iter().map(|r| r.2).sum();
         let bin = bin_name();
+        let permanent = confirm.mode == Mode::Delete;
         let mut go = None;
         let frame = theme::frame(theme::BAR, Margin::same(20)).corner_radius(16).stroke(egui::Stroke::new(1.0, theme::LINE_STRONG));
         let modal = egui::Modal::new(egui::Id::new("confirm-trash")).frame(frame).show(ctx, |ui| {
@@ -210,13 +234,14 @@ impl App {
             match rows.as_slice() {
                 [(path, _, size, files, is_dir)] => {
                     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-                    ui.add(egui::Label::new(RichText::new(format!("Move “{name}” to the {bin}?")).font(theme::semibold(16.0)).color(theme::TEXT)).wrap());
+                    ui.add(egui::Label::new(RichText::new(if permanent { format!("Permanently delete “{name}”?") } else { format!("Move “{name}” to the {bin}?") }).font(theme::semibold(16.0)).color(theme::TEXT)).wrap());
                     ui.add(egui::Label::new(RichText::new(path).color(theme::TEXT_3)).wrap());
                     let detail = if *is_dir { format!("{} · {}", about(*size), format_files((*files).into())) } else { about(*size) };
                     ui.label(RichText::new(detail).color(theme::TEXT_2));
                 }
                 rows => {
-                    let title = format!("Move {} items to the {bin}?", format_count(rows.len() as u64));
+                    let count = format_count(rows.len() as u64);
+                    let title = if permanent { format!("Permanently delete {count} items?") } else { format!("Move {count} items to the {bin}?") };
                     ui.label(RichText::new(title).font(theme::semibold(16.0)).color(theme::TEXT));
                     ui.label(RichText::new(format!("{} in total", about(total))).color(theme::TEXT_2));
                     ui.add_space(4.0);
@@ -235,10 +260,16 @@ impl App {
                 }
             }
             ui.add_space(4.0);
-            ui.add(egui::Label::new(RichText::new(format!("You can put {} back from the {bin}. The space is freed when you empty it.", if rows.len() == 1 { "it" } else { "them" })).color(theme::TEXT_3)).wrap());
+            let it = if rows.len() == 1 { "it" } else { "them" };
+            let (note, color) = if permanent {
+                (format!("This disk has no {bin}, so this deletes {it} for good. It can't be undone."), theme::WARN)
+            } else {
+                (format!("You can put {it} back from the {bin}. The space is freed when you empty it."), theme::TEXT_3)
+            };
+            ui.add(egui::Label::new(RichText::new(note).color(color)).wrap());
             ui.add_space(10.0);
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 32.0), Layout::right_to_left(Align::Center), |ui| {
-                let label = format!("Move to {bin}");
+                let label = if permanent { "Delete Permanently".to_owned() } else { format!("Move to {bin}") };
                 if theme::pill_button(ui, &label, vec2(theme::pill_width(ui, &label), 32.0)).clicked() {
                     go = Some(true);
                 }
@@ -272,9 +303,9 @@ impl App {
         }
         let tree = Arc::downgrade(&session.root);
         let ctx = ctx.clone();
-        let rx = trash::spawn(items, move || ctx.request_repaint());
+        let rx = trash::spawn(items, confirm.mode, move || ctx.request_repaint());
         self.notice = None;
-        self.trashing = Some(Trashing { tree, items: entries, outcomes: Vec::new(), rx });
+        self.trashing = Some(Trashing { tree, mode: confirm.mode, items: entries, outcomes: Vec::new(), rx });
     }
 
     pub(super) fn poll_trash(&mut self, ctx: &egui::Context) {
@@ -291,7 +322,7 @@ impl App {
         let (mut moved, mut bytes, mut gone) = (0, 0u64, 0);
         for (i, entry) in batch.items.into_iter().enumerate() {
             match batch.outcomes.get(i) {
-                Some(Outcome::Trashed) => {
+                Some(Outcome::Trashed | Outcome::Deleted) => {
                     moved += 1;
                     bytes += entry.size;
                     removed.push(entry.path);
@@ -305,9 +336,14 @@ impl App {
                 None => failed.push((entry.path, entry.name, "moving stopped unexpectedly".into())),
             }
         }
-        let failures = failed.iter().map(|(_, name, why)| (name.clone(), why.clone())).collect();
+        let no_trash = failed.iter().filter(|(.., why)| why == NO_TRASH).count();
+        let failures = failed.iter().filter(|(.., why)| why != NO_TRASH).map(|(_, name, why)| (name.clone(), why.clone())).collect();
         self.apply_removed(&batch.tree, &removed, failed.into_iter().map(|(p, _, why)| (p, why)).collect(), ctx);
-        self.notice = Some(Notice { text: result_text(moved, bytes, gone, bin_name()), failures });
+        let text = match (moved + gone, no_trash) {
+            (0, 1..) => String::new(),
+            _ => result_text(batch.mode, moved, bytes, gone, bin_name()),
+        };
+        self.notice = Some(Notice { text, failures, no_trash });
     }
 
     /// Take `removed` out of the tree they were picked in and fix up everything that stores index
@@ -341,18 +377,36 @@ impl App {
         if let Some(batch) = &self.trashing {
             let total = batch.items.len();
             let at = (batch.outcomes.len() + 1).min(total);
-            busy_row(ui, &format!("Moving {} of {} to the {}…", format_count(at as u64), format_count(total as u64), bin_name()));
+            let (at, total) = (format_count(at as u64), format_count(total as u64));
+            let text = match batch.mode {
+                Mode::Trash => format!("Moving {at} of {total} to the {}…", bin_name()),
+                Mode::Delete => format!("Deleting {at} of {total}…"),
+            };
+            busy_row(ui, &text);
             ui.add_space(6.0);
             return;
         }
         let Some(notice) = &self.notice else { return };
         let mut dismiss = false;
+        let mut delete = false;
+        // Offered while the items it would delete are still known (a rescan forgets them).
+        let offer = notice.no_trash > 0 && !self.without_trash().is_empty();
         theme::frame(theme::TILE, Margin::symmetric(12, 8)).corner_radius(12).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     dismiss = theme::secondary_button(ui, "Dismiss", vec2(76.0, 24.0)).clicked();
                     ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                        ui.add(egui::Label::new(RichText::new(&notice.text).color(theme::TEXT)).wrap());
+                        if !notice.text.is_empty() {
+                            ui.add(egui::Label::new(RichText::new(&notice.text).color(theme::TEXT)).wrap());
+                        }
+                        if notice.no_trash > 0 {
+                            ui.add(egui::Label::new(RichText::new(no_trash_text(notice.no_trash, bin_name())).color(theme::WARN)).wrap());
+                        }
+                        if offer {
+                            ui.add_space(2.0);
+                            let label = "Delete Permanently…";
+                            delete = theme::secondary_button(ui, label, vec2(theme::pill_width(ui, label), 24.0)).on_hover_text("Asks first. Deleted items can't be brought back").clicked();
+                        }
                         for (name, why) in notice.failures.iter().take(MAX_FAILURES_SHOWN) {
                             ui.add(egui::Label::new(RichText::new(format!("Couldn't move {name}: {why}")).color(theme::WARN)).wrap());
                         }
@@ -367,6 +421,9 @@ impl App {
         ui.add_space(8.0);
         if dismiss {
             self.notice = None;
+        }
+        if delete {
+            self.request_removal(self.without_trash(), Mode::Delete);
         }
     }
 
@@ -392,7 +449,7 @@ impl App {
             let state = view::State {
                 matches,
                 checked: &|i| self.checked.contains(&abs(&matches[i])),
-                failed: &|i| self.trash_failed.get(&abs(&matches[i])).map(String::as_str),
+                failed: &|i| matches[i].paths().find_map(|p| self.trash_failed.get(&[base.as_slice(), p.as_slice()].concat())).map(String::as_str),
                 selected,
                 bin: bin_name(),
                 blocked: self.trash_blocked(),
@@ -402,7 +459,10 @@ impl App {
                 view::Action::Open(i) => Do::Open(abs(&matches[i])),
                 view::Action::Toggle(i) => Do::Toggle(abs(&matches[i])),
                 view::Action::SelectAllSafe => Do::Check(matches.iter().filter(|m| m.safe).map(abs).collect()),
-                view::Action::Trash => Do::Trash(matches.iter().map(abs).filter(|p| self.checked.contains(p)).collect()),
+                view::Action::Trash => {
+                    let picked = matches.iter().filter(|m| self.checked.contains(&abs(m)));
+                    Do::Trash(picked.flat_map(Match::paths).map(|p| [base.as_slice(), p.as_slice()].concat()).collect())
+                }
             })
         };
         match todo {
@@ -459,11 +519,22 @@ mod tests {
 
     #[test]
     fn result_says_what_moved_and_that_the_space_is_not_free_yet() {
-        assert_eq!(result_text(3, 12_400_000_000, 0, "Trash"), "Moved about 12.4 GB to the Trash. Empty the Trash to free the space.");
-        assert_eq!(result_text(1, 2_000_000, 0, "Recycle Bin"), "Moved about 2.00 MB to the Recycle Bin. Empty the Recycle Bin to free the space.");
-        assert!(result_text(1, 5, 2, "Trash").ends_with("free the space. 2 items were already gone."));
-        assert_eq!(result_text(0, 0, 1, "Trash"), "1 item was already gone.");
-        assert_eq!(result_text(0, 0, 0, "Trash"), "Nothing was moved.");
+        let t = Mode::Trash;
+        assert_eq!(result_text(t, 3, 12_400_000_000, 0, "Trash"), "Moved about 12.4 GB to the Trash. Empty the Trash to free the space.");
+        assert_eq!(result_text(t, 1, 2_000_000, 0, "Recycle Bin"), "Moved about 2.00 MB to the Recycle Bin. Empty the Recycle Bin to free the space.");
+        assert!(result_text(t, 1, 5, 2, "Trash").ends_with("free the space. 2 items were already gone."));
+        assert_eq!(result_text(t, 0, 0, 1, "Trash"), "1 item was already gone.");
+        assert_eq!(result_text(t, 0, 0, 0, "Trash"), "Nothing was moved.");
+    }
+
+    #[test]
+    fn permanent_deletion_is_worded_as_such() {
+        let d = Mode::Delete;
+        assert_eq!(result_text(d, 2, 12_400_000_000, 0, "Trash"), "Permanently deleted about 12.4 GB.");
+        assert_eq!(result_text(d, 1, 5_000_000, 1, "Trash"), "Permanently deleted about 5.00 MB. 1 item was already gone.");
+        assert_eq!(result_text(d, 0, 0, 0, "Trash"), "Nothing was deleted.");
+        assert_eq!(no_trash_text(1, "Trash"), "1 item is on a disk that has no Trash, so it was left in place.");
+        assert_eq!(no_trash_text(1200, "Trash"), "1,200 items are on a disk that has no Trash, so they were left in place.");
     }
 
     fn counted(code: u64) -> loc::LocResult {

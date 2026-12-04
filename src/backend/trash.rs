@@ -1,5 +1,8 @@
-//! Move files and folders to the system Trash / Recycle Bin on a background thread. Nothing here
-//! ever deletes permanently: an item that cannot be trashed is reported and left where it is.
+//! Move files and folders to the system Trash / Recycle Bin on a background thread. An item that
+//! cannot be trashed is reported and left where it is; nothing falls back to deleting it.
+//!
+//! Deleting permanently is a separate request (`Mode::Delete`), meant for disks that have no Trash
+//! (network shares, some external disks), which the user must ask for by name.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,9 +17,22 @@ pub struct Item {
     pub empty_dirs: Vec<PathBuf>,
 }
 
+/// What to do with the items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Trash,
+    /// Delete for good. Nothing can bring the items back.
+    Delete,
+}
+
+/// Why an item on a disk without a Trash stayed: the one failure that deleting permanently solves.
+pub const NO_TRASH: &str = "this disk has no Trash";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     Trashed,
+    /// Deleted permanently.
+    Deleted,
     /// It no longer existed: the scan was out of date.
     Gone,
     Failed(String),
@@ -31,13 +47,17 @@ pub fn bin_name() -> &'static str {
     }
 }
 
-/// Trash `items` in order. One message per item (its index and what happened); the channel closes
-/// after the last one.
-pub fn spawn(items: Vec<Item>, notify: impl Fn() + Send + 'static) -> mpsc::Receiver<(usize, Outcome)> {
+/// Trash or delete `items` in order. One message per item (its index and what happened); the
+/// channel closes after the last one.
+pub fn spawn(items: Vec<Item>, mode: Mode, notify: impl Fn() + Send + 'static) -> mpsc::Receiver<(usize, Outcome)> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         for (i, item) in items.iter().enumerate() {
-            if tx.send((i, trash_one(item))).is_err() {
+            let outcome = match mode {
+                Mode::Trash => trash_one(item),
+                Mode::Delete => delete_one(item),
+            };
+            if tx.send((i, outcome)).is_err() {
                 break;
             }
             notify();
@@ -48,16 +68,38 @@ pub fn spawn(items: Vec<Item>, notify: impl Fn() + Send + 'static) -> mpsc::Rece
     rx
 }
 
-pub fn trash_one(item: &Item) -> Outcome {
-    match std::fs::symlink_metadata(&item.path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Outcome::Gone,
-        Err(e) => return Outcome::Failed(reason(&e)),
-        Ok(_) => {}
-    }
+/// The checks before an item is touched: it exists and no other filesystem is mounted in it.
+fn ready(item: &Item) -> Result<std::fs::Metadata, Outcome> {
+    let meta = match std::fs::symlink_metadata(&item.path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Outcome::Gone),
+        Err(e) => return Err(Outcome::Failed(reason(&e))),
+        Ok(meta) => meta,
+    };
     match holds_mount(item) {
-        Ok(false) => {}
-        Ok(true) => return Outcome::Failed("contains a mounted volume".into()),
-        Err(e) => return Outcome::Failed(reason(&e)),
+        Ok(false) => Ok(meta),
+        Ok(true) => Err(Outcome::Failed("contains a mounted volume".into())),
+        Err(e) => Err(Outcome::Failed(reason(&e))),
+    }
+}
+
+/// Delete the item for good. A symlink goes without its target. A folder that cannot be emptied
+/// completely is left partly deleted, and reported as failed.
+pub fn delete_one(item: &Item) -> Outcome {
+    let meta = match ready(item) {
+        Ok(meta) => meta,
+        Err(outcome) => return outcome,
+    };
+    let done = if meta.is_dir() { std::fs::remove_dir_all(&item.path) } else { std::fs::remove_file(&item.path) };
+    match done {
+        Ok(()) => Outcome::Deleted,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Outcome::Gone,
+        Err(e) => Outcome::Failed(short_reason(&reason(&e))),
+    }
+}
+
+pub fn trash_one(item: &Item) -> Outcome {
+    if let Err(outcome) = ready(item) {
+        return outcome;
     }
     match context().delete(&item.path) {
         Ok(()) => Outcome::Trashed,
@@ -96,6 +138,10 @@ fn short_reason(text: &str) -> String {
     let lower = text.to_lowercase();
     if lower.contains("permission") || lower.contains("not permitted") || lower.contains("access is denied") {
         return "permission denied".into();
+    }
+    // Network shares and some external disks: "…because the volume “Home” doesn’t have one."
+    if lower.contains("volume") && lower.contains("have one") {
+        return NO_TRASH.into();
     }
     if lower.contains("read-only") || lower.contains("read only") {
         return "the disk is read-only".into();
@@ -157,6 +203,8 @@ mod tests {
     fn reasons_are_short_and_plain() {
         let raw = "Error during a `trash` operation: Unknown { description: \"While deleting '/x/target', `trashItemAtURL` failed: “target” couldn't be moved to the trash because you don't have permission to access it.\" }";
         assert_eq!(short_reason(raw), "permission denied");
+        let raw = "Error during a `trash` operation: Unknown { description: \"While deleting '\\\"/Volumes/Home/x\\\"', `trashItemAtURL` failed: “x” couldn’t be moved to the trash because the volume “Home” doesn’t have one.\" }";
+        assert_eq!(short_reason(raw), NO_TRASH);
         assert_eq!(short_reason("Read-only file system (os error 30)"), "the disk is read-only");
         assert_eq!(short_reason("no trash here\nmore detail"), "no trash here");
         let long = "é".repeat(300);
@@ -174,8 +222,37 @@ mod tests {
     fn worker_reports_every_item_in_order_then_closes() {
         let dir = scratch("order");
         let items = (0..3).map(|i| item(dir.join(format!("missing-{i}")))).collect();
-        let got: Vec<_> = spawn(items, || {}).iter().collect();
+        let got: Vec<_> = spawn(items, Mode::Delete, || {}).iter().collect();
         assert_eq!(got, vec![(0, Outcome::Gone), (1, Outcome::Gone), (2, Outcome::Gone)]);
+        let items = (0..3).map(|i| item(dir.join(format!("missing-{i}")))).collect();
+        let got: Vec<_> = spawn(items, Mode::Trash, || {}).iter().collect();
+        assert_eq!(got, vec![(0, Outcome::Gone), (1, Outcome::Gone), (2, Outcome::Gone)]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deletes_a_folder_a_file_and_a_symlink_without_its_target() {
+        let dir = scratch("delete");
+        let keep = dir.join("keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::write(keep.join("k.txt"), b"keep").unwrap();
+        let folder = dir.join("folder");
+        std::fs::create_dir_all(folder.join("deep/empty")).unwrap();
+        std::fs::write(folder.join("deep/a.txt"), b"a").unwrap();
+        // A link inside the folder, and one that is the item: neither target may be touched.
+        std::os::unix::fs::symlink(&keep, folder.join("inner-link")).unwrap();
+        let link = dir.join("link");
+        std::os::unix::fs::symlink(&keep, &link).unwrap();
+        let file = dir.join("f.bin");
+        std::fs::write(&file, b"f").unwrap();
+
+        assert_eq!(delete_one(&Item { path: folder.clone(), empty_dirs: vec![folder.join("deep/empty")] }), Outcome::Deleted);
+        assert_eq!(delete_one(&item(link.clone())), Outcome::Deleted);
+        assert_eq!(delete_one(&item(file.clone())), Outcome::Deleted);
+        assert!(!folder.exists() && !file.exists() && std::fs::symlink_metadata(&link).is_err());
+        assert_eq!(std::fs::read(keep.join("k.txt")).unwrap(), b"keep", "link targets are untouched");
+        assert_eq!(delete_one(&item(file)), Outcome::Gone);
         let _ = std::fs::remove_dir_all(dir);
     }
 

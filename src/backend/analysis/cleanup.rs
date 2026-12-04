@@ -4,6 +4,9 @@
 //! A rule needs evidence next to the name (a `target` folder only counts beside a `Cargo.toml`), so
 //! a folder that merely shares a name with build output is never offered. Missing something is
 //! acceptable; calling something safe that is not rebuildable is not.
+//!
+//! System clutter (`.DS_Store` and the like) is tiny but everywhere, so every file of one sort is
+//! gathered into a single match however small the total.
 
 use std::path::{Path, PathBuf};
 
@@ -17,17 +20,19 @@ pub enum Group {
     Build,
     Deps,
     Caches,
+    Clutter,
     Review,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [Group::Build, Group::Deps, Group::Caches, Group::Review];
+    pub const ALL: [Group; 5] = [Group::Build, Group::Deps, Group::Caches, Group::Clutter, Group::Review];
 
     pub fn label(self) -> &'static str {
         match self {
             Group::Build => "Build output",
             Group::Deps => "Dependencies",
             Group::Caches => "Caches",
+            Group::Clutter => "System clutter",
             Group::Review => "Review first",
         }
     }
@@ -37,13 +42,55 @@ impl Group {
 pub struct Match {
     /// Index path relative to the searched folder.
     pub path: Vec<usize>,
-    /// The same path as names, e.g. `web/node_modules`.
+    /// Further items this match stands for: clutter files of the same sort, gathered into one row.
+    pub also: Vec<Vec<usize>>,
+    /// The same path as names, e.g. `web/node_modules`. With `also`, what the files are instead,
+    /// e.g. `.DS_Store files`.
     pub name: String,
     pub group: Group,
     pub kind: &'static str,
     /// Recreated automatically by the tool or app that owns it. Otherwise the user must look first.
     pub safe: bool,
+    /// Of everything the match stands for.
     pub size: u64,
+}
+
+impl Match {
+    /// How many items the match stands for.
+    pub fn count(&self) -> usize {
+        1 + self.also.len()
+    }
+
+    /// Index paths of everything the match stands for.
+    pub fn paths(&self) -> impl Iterator<Item = &Vec<usize>> {
+        std::iter::once(&self.path).chain(&self.also)
+    }
+}
+
+/// Files the system leaves behind in every folder it shows: (what several are called, kind).
+const CLUTTER: [(&str, &str); 3] = [
+    (".DS_Store files", "Finder view settings"),
+    ("orphaned ._ files", "Leftover Mac metadata"),
+    ("Thumbs.db files", "Windows thumbnail cache"),
+];
+
+/// Which sort of clutter the file `name` is, as an index into `CLUTTER`. A `._name` file holds the
+/// Mac metadata of `name` on disks that cannot store it, so it only counts once `name` is gone.
+fn clutter_sort(name: &str, has_sibling: &dyn Fn(&str) -> bool) -> Option<usize> {
+    match name {
+        ".DS_Store" => Some(0),
+        "Thumbs.db" => Some(2),
+        _ => name.strip_prefix("._").filter(|of| !of.is_empty() && !has_sibling(of)).map(|_| 1),
+    }
+}
+
+/// The files of one sort of clutter found so far.
+#[derive(Default)]
+struct Pile {
+    paths: Vec<Vec<usize>>,
+    /// Path of the first one as names.
+    first: String,
+    size: u64,
 }
 
 /// Folders recognised by name when a sibling proves what they are: (name, sibling, group, kind).
@@ -93,9 +140,16 @@ pub fn home_dir() -> Option<PathBuf> {
 /// Everything reclaimable below `node`, whose absolute path is `dir`. Ordered by group, largest
 /// first within a group. A match is not searched further.
 pub fn find(node: &Node, dir: &Path, home: Option<&Path>) -> Vec<Match> {
-    let mut finder = Finder { home, dir: dir.to_path_buf(), path: Vec::new(), names: Vec::new(), out: Vec::new() };
+    let mut finder = Finder { home, dir: dir.to_path_buf(), path: Vec::new(), names: Vec::new(), out: Vec::new(), piles: Default::default() };
     finder.visit(node);
     let mut out = finder.out;
+    for (pile, (plural, kind)) in finder.piles.into_iter().zip(CLUTTER) {
+        let mut paths = pile.paths.into_iter();
+        let Some(path) = paths.next() else { continue };
+        let also: Vec<_> = paths.collect();
+        let name = if also.is_empty() { pile.first } else { plural.to_owned() };
+        out.push(Match { path, also, name, group: Group::Clutter, kind, safe: true, size: pile.size });
+    }
     out.sort_by(|a, b| a.group.cmp(&b.group).then(b.size.cmp(&a.size)));
     out
 }
@@ -107,6 +161,7 @@ struct Finder<'a> {
     path: Vec<usize>,
     names: Vec<&'a str>,
     out: Vec<Match>,
+    piles: [Pile; CLUTTER.len()],
 }
 
 impl<'a> Finder<'a> {
@@ -114,12 +169,16 @@ impl<'a> Finder<'a> {
         let whole = self.children_rule();
         let downloads = self.home.is_some_and(|h| self.dir == h.join("Downloads"));
         let has = |names: &[&str]| node.children.iter().any(|c| !c.is_dir && names.contains(&&*c.name));
+        let has_file = |name: &str| node.children.iter().any(|c| !c.is_dir && &*c.name == name);
         for (i, child) in node.children.iter().enumerate() {
-            // Sorted by size: nothing after this one is large enough, here or below.
-            if child.size < MIN_SIZE {
+            // Too small to list by itself. Clutter is still gathered, here and below, except in a
+            // folder whose children are matches whole.
+            let small = child.size < MIN_SIZE;
+            if small && whole.is_some() {
                 break;
             }
             let found = match whole {
+                _ if small => None,
                 Some(rule) => Some(rule),
                 None if child.is_dir => self.folder_rule(child, node, &has),
                 None => (downloads && is_installer(&child.name)).then_some((Group::Review, "Installer", false)),
@@ -128,14 +187,23 @@ impl<'a> Finder<'a> {
             self.names.push(&child.name);
             match found {
                 Some((group, kind, safe)) => {
-                    self.out.push(Match { path: self.path.clone(), name: self.names.join("/"), group, kind, safe, size: child.size });
+                    self.out.push(Match { path: self.path.clone(), also: Vec::new(), name: self.names.join("/"), group, kind, safe, size: child.size });
                 }
-                None if child.is_dir => {
+                None if !child.is_dir => {
+                    if let Some(sort) = clutter_sort(&child.name, &has_file) {
+                        let pile = &mut self.piles[sort];
+                        if pile.paths.is_empty() {
+                            pile.first = self.names.join("/");
+                        }
+                        pile.paths.push(self.path.clone());
+                        pile.size += child.size;
+                    }
+                }
+                None => {
                     self.dir.push(&*child.name);
                     self.visit(child);
                     self.dir.pop();
                 }
-                None => {}
             }
             self.path.pop();
             self.names.pop();
@@ -331,6 +399,40 @@ mod tests {
             let node = root.get(&m.path).unwrap();
             assert_eq!((node.size, &*node.name), (m.size, m.name.rsplit('/').next().unwrap()));
         }
+    }
+
+    #[test]
+    fn clutter_files_are_gathered_into_one_match_per_sort_whatever_their_size() {
+        let root = dir("r", vec![
+            dir("photos", vec![file("a.jpg", 3 * MB), file(".DS_Store", 6000), file("._a.jpg", 4096), file("._gone.jpg", 4096), file("Thumbs.db", 9000)]),
+            dir("tiny", vec![file(".DS_Store", 6000), dir("deeper", vec![file(".DS_Store", 8000)])]),
+            file(".DS_Store", 10_000),
+            file("._", 1),
+        ]);
+        let matches = find(&root, Path::new("/scan"), None);
+        let got: Vec<_> = matches.iter().map(|m| (m.name.as_str(), m.kind, m.group, m.safe, m.count(), m.size)).collect();
+        assert_eq!(got, vec![
+            (".DS_Store files", "Finder view settings", Group::Clutter, true, 4, 30_000),
+            ("photos/Thumbs.db", "Windows thumbnail cache", Group::Clutter, true, 1, 9000),
+            ("photos/._gone.jpg", "Leftover Mac metadata", Group::Clutter, true, 1, 4096),
+        ]);
+        for m in &matches {
+            for path in m.paths() {
+                let node = root.get(path).unwrap();
+                assert!(!node.is_dir && [".DS_Store", "Thumbs.db", "._gone.jpg"].contains(&&*node.name), "{}", node.name);
+            }
+        }
+        // A folder with one of these names is not clutter.
+        assert_eq!(found(&dir("r", vec![dir(".DS_Store", vec![file("x", 10)])])), vec![]);
+    }
+
+    #[test]
+    fn clutter_inside_a_match_goes_with_it() {
+        let root = dir("r", vec![dir("node_modules", vec![file("blob", 2 * MB), file(".DS_Store", 6000)]), file("package.json", 10)]);
+        assert_eq!(found(&root), vec![("node_modules".into(), "Node packages", true)]);
+        let caches = dir("Caches", vec![full("Homebrew", 3 * MB), file(".DS_Store", 6000)]);
+        let matches = find(&caches, Path::new("/home/u/Library/Caches"), Some(Path::new("/home/u")));
+        assert_eq!(summary(&matches), vec![("Homebrew", Group::Caches, true)]);
     }
 
     #[test]

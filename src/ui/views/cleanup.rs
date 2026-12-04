@@ -43,7 +43,7 @@ enum Line {
 /// "38.6 GB reclaimable in 41 items".
 pub fn totals_text(matches: &[Match]) -> String {
     let bytes: u64 = matches.iter().map(|m| m.size).sum();
-    format!("{} reclaimable in {}", format_size(bytes), items(matches.len()))
+    format!("{} reclaimable in {}", format_size(bytes), items(matches.iter().map(Match::count).sum()))
 }
 
 /// "3 selected · about 12.4 GB".
@@ -168,6 +168,13 @@ fn row(ui: &mut Ui, state: &State, i: usize) -> Option<Action> {
         Some(cut) => m.name.split_at(cut + 1),
         None => ("", m.name.as_str()),
     };
+    let counted;
+    let name = if m.also.is_empty() {
+        name
+    } else {
+        counted = format!("{} {name}", format_count(m.count() as u64));
+        &counted
+    };
     let folder_rect = p.with_clip_rect(name_clip).text(pos2(name_left, r.center().y), Align2::LEFT_CENTER, folder, theme::regular(13.0), theme::TEXT_3);
     let name_x = if folder.is_empty() { name_left } else { folder_rect.max.x };
     p.with_clip_rect(name_clip).text(pos2(name_x, r.center().y), Align2::LEFT_CENTER, name, theme::regular(13.0), theme::TEXT);
@@ -191,6 +198,7 @@ fn row(ui: &mut Ui, state: &State, i: usize) -> Option<Action> {
 
     let hover = match failed {
         Some(why) => format!("{}\nCouldn't be moved: {why}", m.name),
+        None if m.group == Group::Clutter => format!("{}\n{} · not needed, the system makes new ones as it goes", m.name, m.kind),
         None if m.safe => format!("{}\n{} · rebuilt automatically when needed", m.name, m.kind),
         None => format!("{}\n{} · can't be recreated, check before removing", m.name, m.kind),
     };
@@ -212,7 +220,7 @@ mod tests {
     use eframe::egui;
 
     fn m(name: &str, group: Group, safe: bool, size: u64) -> Match {
-        Match { path: vec![size as usize], name: name.into(), group, kind: "Rust build output", safe, size }
+        Match { path: vec![size as usize], also: Vec::new(), name: name.into(), group, kind: "Rust build output", safe, size }
     }
 
     fn sample() -> Vec<Match> {
