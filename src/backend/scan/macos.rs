@@ -23,6 +23,36 @@ impl Drop for Fd {
     }
 }
 
+/// Open the folder at `path` by walking down from "/" one component at a time, for paths
+/// (or from the current folder, for a relative path)
+/// longer than PATH_MAX (1024 bytes) that `open` rejects with ENAMETOOLONG. Each step is
+/// relative to the previous folder, so no single call sees the full path. Symlinks are
+/// followed on the way: the scan root can sit under one (/var, /tmp), and the scanner
+/// never queues a symlink as a folder. Returns the folder's descriptor, or -1.
+fn open_long(path: &Path) -> libc::c_int {
+    use std::path::Component;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC;
+    let start = if path.is_absolute() { c"/" } else { c"." };
+    let mut dir = Fd(unsafe { libc::open(start.as_ptr(), flags) });
+    if dir.0 < 0 {
+        return -1;
+    }
+    for part in path.components() {
+        let Component::Normal(name) = part else { continue };
+        let mut cname = name.as_bytes().to_vec();
+        cname.push(0);
+        let next = unsafe { libc::openat(dir.0, cname.as_ptr().cast(), flags) };
+        if next < 0 {
+            return -1;
+        }
+        // Replacing `dir` closes the parent.
+        dir = Fd(next);
+    }
+    let fd = dir.0;
+    std::mem::forget(dir);
+    fd
+}
+
 unsafe fn read<T: Copy>(p: *const u8) -> T {
     std::ptr::read_unaligned(p as *const T)
 }
@@ -33,7 +63,10 @@ pub(super) fn list(scanner: &Scanner, path: &Path, listing: &mut Listing) -> boo
     let mut cpath = Vec::with_capacity(path.as_os_str().len() + 1);
     cpath.extend_from_slice(path.as_os_str().as_bytes());
     cpath.push(0);
-    let fd = unsafe { libc::open(cpath.as_ptr().cast(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    let mut fd = unsafe { libc::open(cpath.as_ptr().cast(), libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC) };
+    if fd < 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENAMETOOLONG) {
+        fd = open_long(path);
+    }
     if fd < 0 {
         return false;
     }

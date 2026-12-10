@@ -26,6 +26,7 @@ The builds are not signed, so each system asks once before running them:
 - Scan any folder (picker, Home button, drag-and-drop, or `roomy <path>`) or a whole disk; the first screen offers to scan your Home folder
 - Parallel scanning (rayon) with a progress bar showing percentage and time left when the size is known, and a Stop button that keeps partial results
 - Stays on one filesystem: volumes mounted inside a folder are shown but not entered
+- Faster scans of network shares (SMB, NFS, AFP, WebDAV): more folders are listed at once while waiting on the server, about 1.6x faster on a cold SMB share
 - Counts size on disk, so online-only cloud files, compressed files and sparse files count for what they really use, and counts hard-linked files and APFS clones only once
 - Views:
   - **Sunburst**: radial chart, one ring per folder level; click a wedge to zoom in, click the centre to go up

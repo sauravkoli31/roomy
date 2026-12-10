@@ -59,6 +59,22 @@ unsafe extern "system" {
     fn GetFileInformationByHandle(file: *mut c_void, information: *mut ByHandleFileInformation) -> i32;
     fn CloseHandle(object: *mut c_void) -> i32;
     fn GetLastError() -> u32;
+    fn GetDriveTypeW(root_path_name: *const u16) -> u32;
+}
+
+const DRIVE_REMOTE: u32 = 4;
+
+/// Whether `path` is on a network share: a UNC path (`\\server\share`) or a mapped drive.
+pub(super) fn is_network(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = path.components().next() else { return false };
+    let letter = match prefix.kind() {
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return true,
+        Prefix::Disk(l) | Prefix::VerbatimDisk(l) => l,
+        _ => return false,
+    };
+    let root: Vec<u16> = [letter, b':', b'\\', 0].iter().map(|&b| b as u16).collect();
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
 }
 
 /// NUL-terminated UTF-16 path. Absolute paths get the `\\?\` prefix, which lifts the

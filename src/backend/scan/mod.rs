@@ -18,16 +18,97 @@ mod windows;
 /// layer, not by CPU. Beyond ~6 threads scans get no faster and only burn system time.
 const SCAN_THREADS: usize = 6;
 
-fn scan_pool() -> &'static rayon::ThreadPool {
-    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let threads = std::thread::available_parallelism().map_or(SCAN_THREADS, |n| n.get().min(SCAN_THREADS));
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name(|i| format!("scan-{i}"))
-            .build()
-            .expect("failed to build scan thread pool")
-    })
+/// On a network share each folder listing is a round trip to the server and the threads
+/// mostly wait, so many more requests in flight make the scan faster (about 1.6x on a cold
+/// SMB share with 32 threads instead of 6).
+const NETWORK_SCAN_THREADS: usize = 32;
+
+fn build_pool(threads: usize, name: &'static str) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .thread_name(move |i| format!("{name}-{i}"))
+        .build()
+        .expect("failed to build scan thread pool")
+}
+
+/// `ROOMY_SCAN_THREADS` overrides the thread count of both pools, for benchmarking.
+fn thread_override() -> Option<usize> {
+    std::env::var("ROOMY_SCAN_THREADS").ok()?.parse().ok().filter(|&n| n > 0)
+}
+
+fn scan_pool(network: bool) -> &'static rayon::ThreadPool {
+    static LOCAL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    static NETWORK: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    if network {
+        NETWORK.get_or_init(|| build_pool(thread_override().unwrap_or(NETWORK_SCAN_THREADS), "netscan"))
+    } else {
+        LOCAL.get_or_init(|| {
+            let threads = std::thread::available_parallelism().map_or(SCAN_THREADS, |n| n.get().min(SCAN_THREADS));
+            build_pool(thread_override().unwrap_or(threads), "scan")
+        })
+    }
+}
+
+/// Whether `path` is on a network filesystem (SMB, NFS, AFP, WebDAV, ...).
+#[cfg(target_os = "macos")]
+fn is_network(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    let mut sfs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut sfs) } != 0 {
+        return false;
+    }
+    sfs.f_flags & libc::MNT_LOCAL as u32 == 0
+}
+
+/// Whether `path` is on NFS, SMB/CIFS or sshfs.
+#[cfg(target_os = "linux")]
+fn is_network(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    const NFS: i64 = 0x6969;
+    const CIFS: i64 = 0xFF53_4D42;
+    const SMB2: i64 = 0xFE53_4D42;
+    const SMB: i64 = 0x517B;
+    const FUSE: i64 = 0x6573_5546;
+    let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return false };
+    let mut sfs: libc::statfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statfs(c.as_ptr(), &mut sfs) } != 0 {
+        return false;
+    }
+    // f_type is signed on some targets; compare the low 32 bits.
+    match sfs.f_type as i64 & 0xFFFF_FFFF {
+        NFS | CIFS | SMB2 | SMB => true,
+        // FUSE does not say which filesystem it carries; /proc/mounts does.
+        FUSE => is_sshfs(path),
+        _ => false,
+    }
+}
+
+/// Whether the mount holding `path` is sshfs, from the longest matching mount point.
+#[cfg(target_os = "linux")]
+fn is_sshfs(path: &Path) -> bool {
+    let Ok(mounts) = fs::read_to_string("/proc/self/mounts") else { return false };
+    mounts
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            let (_, point, kind) = (f.next()?, f.next()?, f.next()?);
+            // Spaces in mount points are written as \040.
+            let point = PathBuf::from(point.replace("\\040", " "));
+            path.starts_with(&point).then_some((point.as_os_str().len(), kind == "fuse.sshfs"))
+        })
+        .max_by_key(|&(len, _)| len)
+        .is_some_and(|(_, sshfs)| sshfs)
+}
+
+#[cfg(windows)]
+fn is_network(path: &Path) -> bool {
+    windows::is_network(path)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn is_network(_: &Path) -> bool {
+    false
 }
 
 /// Live counters shared between the scanning threads and the UI.
@@ -63,7 +144,7 @@ pub fn spawn(path: PathBuf, progress: Arc<Progress>, notify: impl Fn() + Send + 
                     root_dev: device(&meta),
                 };
                 let name = path.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
-                let root = scan_pool().install(|| scanner.scan_dir(&path, name, mtime(&meta)));
+                let root = scan_pool(is_network(&path)).install(|| scanner.scan_dir(&path, name, mtime(&meta)));
                 ScanResult::Done {
                     root,
                     elapsed: start.elapsed(),
@@ -389,6 +470,63 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         // orig + its two clones take SIZE on disk, plus SIZE for the separate file.
         assert!((2 * SIZE..2 * SIZE + 100_000).contains(&tree.size), "clones double counted: {}", tree.size);
+    }
+
+    /// Scan `root` and return the tree and the error count.
+    fn scan_tree(root: &Path) -> (Node, u64) {
+        let rx = spawn(root.to_path_buf(), Arc::default(), || {});
+        let ScanResult::Done { root: tree, errors, .. } = rx.recv().unwrap() else { panic!("scan failed") };
+        (tree, errors)
+    }
+
+    /// Follow `names` down from `tree`, returning the node at the end.
+    fn descend<'a>(tree: &'a Node, names: impl IntoIterator<Item = &'a str>) -> Option<&'a Node> {
+        names.into_iter().try_fold(tree, |node, name| node.children.iter().find(|c| &*c.name == name))
+    }
+
+    #[test]
+    fn scans_folders_nested_deep() {
+        let root = std::env::temp_dir().join(format!("roomy-deep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // 200 levels of short names: well under the 1024-byte path limit.
+        let names: Vec<String> = (0..200).map(|i| (i % 10).to_string()).collect();
+        let deep = names.iter().fold(root.clone(), |p, n| p.join(n));
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("bottom.bin"), vec![3u8; 50_000]).unwrap();
+
+        let (tree, errors) = scan_tree(&root);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(errors, 0);
+        let file = descend(&tree, names.iter().map(String::as_str).chain(["bottom.bin"])).expect("deep file in the tree");
+        assert!(!file.is_dir && file.size >= 50_000);
+        assert_eq!(tree.files, 1);
+    }
+
+    #[test]
+    fn scans_folders_past_the_path_length_limit() {
+        // Paths longer than PATH_MAX (1024 bytes) cannot be opened by full path.
+        let root = std::env::temp_dir().join(format!("roomy-long-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let segment = "a-fairly-long-folder-name-xx"; // 28 bytes
+        assert_eq!(segment.len(), 28);
+        // create_dir_all would hit the same limit; build it one level at a time from inside.
+        let cwd = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&root).unwrap();
+        for _ in 0..60 {
+            fs::create_dir(segment).unwrap();
+            std::env::set_current_dir(segment).unwrap();
+        }
+        fs::write("bottom.bin", vec![4u8; 50_000]).unwrap();
+        std::env::set_current_dir(cwd).unwrap();
+        assert!((0..60).fold(root.clone(), |p, _| p.join(segment)).as_os_str().len() > 1024);
+
+        let (tree, errors) = scan_tree(&root);
+        // rm -rf copes with long paths; remove_dir_all may not.
+        std::process::Command::new("rm").arg("-rf").arg(&root).status().unwrap();
+        assert_eq!(errors, 0, "folders past the limit were unreadable");
+        let file = descend(&tree, std::iter::repeat_n(segment, 60).chain(["bottom.bin"])).expect("long-path file in the tree");
+        assert!(!file.is_dir && file.size >= 50_000);
     }
 
     /// Flatten a folder tree into sorted (path, size, is_dir, modified) rows using one lister.
